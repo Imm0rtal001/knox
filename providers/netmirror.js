@@ -1,224 +1,278 @@
-const PROVIDER = "NetMirror";
-const BASE_URL = "https://net79.cc";
-const USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Mobile Safari/537.36";
-const REFERER = "https://videodownloader.site/";
-const LANGS = {
-    arabic: "Arabic", bangla: "Bengali", bengali: "Bengali", chinese: "Chinese",
-    english: "English", french: "French", german: "German", gujarati: "Gujarati",
-    hindi: "Hindi", indonesian: "Indonesian", italian: "Italian", japanese: "Japanese",
-    kannada: "Kannada", korean: "Korean", malayalam: "Malayalam", marathi: "Marathi",
-    portuguese: "Portuguese", punjabi: "Punjabi", russian: "Russian", spanish: "Spanish",
-    tamil: "Tamil", telugu: "Telugu", thai: "Thai", turkish: "Turkish",
-    urdu: "Urdu", vietnamese: "Vietnamese",
-};
-const LANGUAGES = [
-    { key: "lang_ar", label: "Arabic" },
-    { key: "lang_bn", label: "Bengali", def: true },
-    { key: "lang_zh", label: "Chinese" },
-    { key: "lang_en", label: "English", def: true },
-    { key: "lang_fr", label: "French" },
-    { key: "lang_de", label: "German" },
-    { key: "lang_gu", label: "Gujarati" },
-    { key: "lang_hi", label: "Hindi", def: true },
-    { key: "lang_id", label: "Indonesian" },
-    { key: "lang_it", label: "Italian" },
-    { key: "lang_ja", label: "Japanese" },
-    { key: "lang_kn", label: "Kannada" },
-    { key: "lang_ko", label: "Korean" },
-    { key: "lang_ml", label: "Malayalam" },
-    { key: "lang_mr", label: "Marathi" },
-    { key: "lang_pt", label: "Portuguese" },
-    { key: "lang_pa", label: "Punjabi" },
-    { key: "lang_ru", label: "Russian" },
-    { key: "lang_es", label: "Spanish" },
-    { key: "lang_ta", label: "Tamil" },
-    { key: "lang_te", label: "Telugu" },
-    { key: "lang_th", label: "Thai" },
-    { key: "lang_tr", label: "Turkish" },
-    { key: "lang_ur", label: "Urdu" },
-    { key: "lang_vi", label: "Vietnamese" },
-];
-const HEADERS = {
-    "User-Agent": USER_AGENT,
-    "Referer": `${BASE_URL}/`,
-    "Accept": "application/json, text/plain, */*",
-};
-const S_HEADERS = {
-    "User-Agent": USER_AGENT,
-    "Referer": REFERER,
-};
+function getStreams(tmdbId, mediaType, season, episode) {
+    var BASE_URL = "https://tv.imgcdn.kim/newtv/";
+    var TMDB_API = "https://api.themoviedb.org/3";
+    var TMDB_KEY = (typeof TMDB_API_KEY !== "undefined" && TMDB_API_KEY) || "307b7b8ef035c6aa336900aef4e203bd";
+    var IS_TV = typeof setTimeout === "undefined" && typeof TextEncoder === "undefined" && typeof crypto === "undefined";
+    var A_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0 /OS.GatuNewTV v1.0";
+    var S_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0";
+    var REFERER = "https://net52.cc";
+    var PLTFRMS = [
+        { ott: "nf", label: "Netflix" },
+        { ott: "pv", label: "Prime Video" },
+        { ott: "hs", label: "Disney+ Hotstar" }
+    ];
 
-const list = (value) => (Array.isArray(value) ? value : []);
-const isObject = (value) => value && typeof value === "object";
-const readSettings = () => (typeof SCRAPER_SETTINGS !== "undefined" && SCRAPER_SETTINGS) || {};
+    mediaType = String(mediaType || "").toLowerCase().trim();
+    if (mediaType === "series" || mediaType === "show" || mediaType === "other") mediaType = "tv";
 
-function enabledLanguages() {
-    const settings = readSettings();
-    return LANGUAGES
-        .filter((entry) => (settings[entry.key] === undefined ? !!entry.def : settings[entry.key] === true))
-        .map((entry) => entry.label);
-}
-
-async function fetchJson(url) {
-    try {
-        const response = await fetch(url, { method: "GET", headers: HEADERS });
-        const body = response && response.ok ? ((await response.text()) || "").trim() : "";
-        return body && body.charAt(0) !== "<" ? JSON.parse(body) : null;
-    } catch (error) {
-        return null;
-    }
-}
-
-function getTier(height) {
-    const pixels = Number(height) || 0;
-    if (pixels >= 2160) return 2160;
-    if (pixels >= 1080 && pixels < 1440) return 1080;
-    if (pixels >= 720 && pixels < 1080) return 720;
-    return 0;
-}
-
-function buildSortPrefix(tier) {
-    return [2160, 1080, 720].indexOf(tier).toString(2).padStart(20, "0")
-        .replace(/./g, (bit) => (bit === "1" ? "\uFEFF" : "\u200B"));
-}
-
-function formatFileSize(bytes) {
-    const value = Number(bytes);
-    if (!isFinite(value) || value <= 0) return "";
-    const gigabytes = value / 1024 ** 3;
-    return gigabytes >= 1
-        ? `${gigabytes.toFixed(2).replace(/\.?0+$/, "")} GB`
-        : `${Math.round(value / 1024 ** 2)} MB`;
-}
-
-function selectDubVariants(payload) {
-    const preferred = ["Hindi", "Bengali", "Tamil", "Telugu", "Malayalam", "Kannada", "Urdu", "Punjabi", "Gujarati", "Marathi"];
-    const allowed = enabledLanguages();
-    const rank = (language) => {
-        const index = preferred.indexOf(language);
-        return index < 0 ? preferred.length : index;
-    };
-
-    return list(payload?.variants)
-        .filter((variant) => isObject(variant) && variant.isOriginal !== true)
-        .map((variant) => ({
-            subjectId: String(variant.dubSubjectId || ""),
-            detailPath: String(variant.detailPath || ""),
-            language: (String(variant.language || "").trim().match(/^(.*)\s+dub$/i)?.[1] ?? "")
-                .split(/[\s+,&\/|.:;_()\[\]{}-]+/)
-                .map((token) => LANGS[token.toLowerCase()])
-                .find(Boolean),
-        }))
-        .filter((variant) => variant.subjectId && variant.detailPath && variant.language && allowed.includes(variant.language))
-        .sort((left, right) => rank(left.language) - rank(right.language))
-        .filter((variant, index, all) => all.findIndex((other) => other.subjectId === variant.subjectId) === index);
-}
-
-function extractStreams(payload, language) {
-    if (!payload || payload.ok !== true) return [];
-
-    const entries = list(payload.streams)
-        .filter(isObject)
-        .map((entry) => ({ url: entry.url, height: entry.resolution, size: entry.size }));
-    if (!entries.length) entries.push({ url: payload.mp4, height: payload.resolution, size: 0 });
-
-    return entries
-        .map((entry) => ({
-            url: String(entry.url || ""),
-            tier: getTier(entry.height),
-            language: language || "Original",
-            size: formatFileSize(entry.size),
-        }))
-        .filter((stream) => stream.url.startsWith("http") && stream.tier);
-}
-
-function extractSubtitles(payload) {
-    return list(payload?.captions)
-        .filter((caption) => isObject(caption) && caption.url)
-        .map((caption) => {
-            const path = String(caption.url);
-            const language = String(caption.lang || caption.name || "Unknown");
-            return {
-                url: path.startsWith("http") ? path : `${BASE_URL}${path.startsWith("/") ? path : `/${path}`}`,
-                language,
-                name: String(caption.name || language),
-            };
-        })
-        .slice(0, 40);
-}
-
-function mergeStreamGroups(groups) {
-    const streamsByUrl = new Map();
-    groups.flat().forEach((stream) => {
-        const key = stream.url.split("?")[0];
-        const existing = streamsByUrl.get(key);
-        if (!existing || (existing.language === "Original" && stream.language !== "Original")) {
-            streamsByUrl.set(key, stream);
-        }
-    });
-    return [...streamsByUrl.values()];
-}
-
-function returnStream(stream, subtitles) {
-    const mainTitle = `${buildSortPrefix(stream.tier)}${PROVIDER} \u2022 ${stream.language}`;
-    const qualityUp = `${stream.tier}P`;
-    const streamTitle = stream.size || stream.language;
-    return {
-        name: mainTitle,
-        title: mainTitle,
-        url: stream.url,
-        quality: `${qualityUp} \u2022 ${streamTitle}`,
-        type: stream.url.includes(".m3u8") ? "hls" : "mp4",
-        headers: S_HEADERS,
-        ...(subtitles.length && { subtitles }),
-    };
-}
-
-async function getStreams(tmdbId, mediaType, season, episode) {
-    try {
-        const contentId = String(tmdbId);
-        const isTvShow = mediaType === "tv";
-        if (!/^\d+$/.test(contentId) || (isTvShow && (season == null || episode == null))) return [];
-
-        const type = isTvShow ? "tv" : "movie";
-        const query = isTvShow ? `se=${season}&ep=${episode}` : "";
-        const embedUrl = `${BASE_URL}/api/embed-tmdb/${contentId}?type=${type}${query && `&${query}`}`;
-        const variantsUrl = `${BASE_URL}/api/variants-tmdb/${type}/${contentId}${query && `?${query}`}`;
-
-        let embed = null;
-        let variants = null;
-        for (let attempt = 0; attempt < 4 && !embed; attempt += 1) {
-            [embed, variants] = await Promise.all([fetchJson(embedUrl), fetchJson(variantsUrl)]);
-        }
-
-        const dubVariants = selectDubVariants(variants);
-        const dubGroups = [];
-        for (let start = 0; start < dubVariants.length; start += 4) {
-            const batch = await Promise.all(dubVariants.slice(start, start + 4).map(async (variant) => {
-                const dubUrl = `${embedUrl}&dub=${encodeURIComponent(variant.subjectId)}&dubdp=${encodeURIComponent(variant.detailPath)}`;
-                return extractStreams(await fetchJson(dubUrl), variant.language);
+    function runAll(list, fn) {
+        if (!IS_TV) {
+            return Promise.all(list.map(function (item) {
+                return Promise.resolve().then(function () { return fn(item); }).then(null, function () { return null; });
             }));
-            dubGroups.push(...batch);
+        }
+        var results = [];
+        return list.reduce(function (chain, item) {
+            return chain
+                .then(function () { return fn(item); })
+                .then(function (r) { results.push(r); }, function () { results.push(null); });
+        }, Promise.resolve()).then(function () { return results; });
+    }
+
+    function toQueryString(params) {
+        return Object.keys(params).map(function (key) {
+            return encodeURIComponent(key) + "=" + encodeURIComponent(params[key]);
+        }).join("&");
+    }
+
+    function request(route, ott, params, extraHeaders) {
+        var headers = {
+            "x-requested-with": "NetmirrorNewTV v1.0",
+            "User-Agent": A_UA,
+            "Accept": "application/json"
+        };
+        if (ott) headers.ott = ott;
+        if (extraHeaders) {
+            Object.keys(extraHeaders).forEach(function (key) {
+                headers[key] = extraHeaders[key];
+            });
+        }
+        var query = params ? "?" + toQueryString(params) : "";
+        return fetch(BASE_URL + route + query, { headers: headers }).then(function (response) {
+            if (!response.ok) return null;
+            return response.json();
+        }).then(null, function () {
+            return null;
+        });
+    }
+
+    function base64Decode(input) {
+        var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        var data = String(input).replace(/[\t\n\f\r ]/g, "");
+        if (data.length % 4 === 0) data = data.replace(/==?$/, "");
+        if (data.length % 4 === 1 || /[^A-Za-z0-9+\/]/.test(data)) throw new Error("Invalid base64");
+        var out = "";
+        var buffer = 0;
+        var bits = 0;
+        for (var i = 0; i < data.length; i++) {
+            buffer = (buffer << 6) | alphabet.indexOf(data.charAt(i));
+            bits += 6;
+            if (bits === 24) {
+                out += String.fromCharCode((buffer >> 16) & 255, (buffer >> 8) & 255, buffer & 255);
+                buffer = 0;
+                bits = 0;
+            }
+        }
+        if (bits === 12) out += String.fromCharCode((buffer >> 4) & 255);
+        if (bits === 18) out += String.fromCharCode((buffer >> 10) & 255, (buffer >> 2) & 255);
+        return out;
+    }
+
+    function getUserToken() {
+        return request("otp.php", null, null, { otp: base64Decode("MTExMTEx") }).then(function (data) {
+            if (data && data.status === "ok" && data.usertoken) return String(data.usertoken);
+            return "";
+        });
+    }
+
+    function hasValidStreamToken(link) {
+        var match = /[?&]in=([^&#]*)/.exec(String(link || ""));
+        if (!match || !match[1]) return false;
+        return match[1].toLowerCase().indexOf("unknown") !== 0;
+    }
+
+    function normalizeTitle(value) {
+        return String(value || "")
+            .toLowerCase()
+            .replace(/&/g, " and ")
+            .replace(/[^a-z0-9]+/g, " ")
+            .replace(/^\s+|\s+$/g, "");
+    }
+
+    function fetchTmdbInfo(id, type) {
+        var isMovie = type === "movie";
+        return fetch(TMDB_API + "/" + (isMovie ? "movie" : "tv") + "/" + id + "?api_key=" + encodeURIComponent(TMDB_KEY)).then(function (response) {
+            if (!response.ok) return null;
+            return response.json().then(function (data) {
+                var title = isMovie ? data.title : data.name;
+                var originalTitle = isMovie ? data.original_title : data.original_name;
+                var titles = [];
+                if (title) titles.push(title);
+                if (originalTitle && originalTitle !== title) titles.push(originalTitle);
+                return {
+                    titles: titles,
+                    year: parseInt(String(data.release_date || data.first_air_date || "").slice(0, 4), 10) || null
+                };
+            });
+        }).then(null, function () {
+            return null;
+        });
+    }
+
+    function isYearMatch(post, expectedYear) {
+        if (!expectedYear) return true;
+        var postYear = parseInt(String(post.year || ""), 10);
+        if (!postYear) return true;
+        return Math.abs(postYear - expectedYear) <= 1;
+    }
+
+    function scoreTitleMatch(candidateTitle, expectedTitle) {
+        if (candidateTitle === expectedTitle) return 2;
+        if (candidateTitle.indexOf(expectedTitle) === 0 || expectedTitle.indexOf(candidateTitle) === 0) return 1;
+        return 0;
+    }
+
+    function findTitle(ott, info, type) {
+        var expectedType = type === "movie" ? "m" : "t";
+        var seenIds = [];
+        var candidates = [];
+
+        function searchStep(i) {
+            if (i >= info.titles.length) return Promise.resolve();
+            var title = info.titles[i];
+            return request("search.php", ott, { s: title }).then(function (data) {
+                if (!data && i === 0) return;
+                var results = data && Array.isArray(data.searchResult) ? data.searchResult : [];
+                var expectedTitle = normalizeTitle(title);
+                for (var j = 0; j < results.length; j++) {
+                    var result = results[j];
+                    if (!result || !result.id || seenIds.indexOf(result.id) !== -1) continue;
+                    seenIds.push(result.id);
+                    var score = scoreTitleMatch(normalizeTitle(result.t), expectedTitle);
+                    if (score > 0) candidates.push({ id: String(result.id), score: score, index: candidates.length });
+                }
+                if (candidates.some(function (candidate) { return candidate.score === 2; })) return;
+                return searchStep(i + 1);
+            });
         }
 
-        const subtitles = extractSubtitles(embed);
-        return mergeStreamGroups([extractStreams(embed, ""), ...dubGroups])
-            .map((stream) => returnStream(stream, subtitles));
-    } catch (error) {
-        return [];
+        function postStep(list, i) {
+            if (i >= list.length) return Promise.resolve(null);
+            return request("post.php", ott, { id: list[i].id }).then(function (post) {
+                if (!post && i === 0) return null;
+                if (!post || post.type !== expectedType) return postStep(list, i + 1);
+                if (!isYearMatch(post, info.year)) return postStep(list, i + 1);
+                return { id: String(post.main_id || list[i].id), post: post };
+            });
+        }
+
+        return searchStep(0).then(function () {
+            candidates.sort(function (a, b) {
+                return (b.score - a.score) || (a.index - b.index);
+            });
+            return postStep(candidates.slice(0, 3), 0);
+        });
     }
+
+    function parseSeasonNumber(label, index) {
+        var match = /(\d+)/.exec(String(label || "").replace(/\(\s*\d+\s*EP\s*\)/i, ""));
+        return match ? parseInt(match[1], 10) : index + 1;
+    }
+
+    function findEpisodeId(ott, post, seasonNumber, episodeNumber) {
+        var seasons = Array.isArray(post.season) ? post.season : [];
+        var targetSeason = null;
+        for (var i = 0; i < seasons.length; i++) {
+            if (parseSeasonNumber(seasons[i].s, i) === Number(seasonNumber)) {
+                targetSeason = seasons[i];
+                break;
+            }
+        }
+        if (!targetSeason || !targetSeason.id) return Promise.resolve(null);
+
+        function pageStep(page) {
+            if (page > 12) return Promise.resolve(null);
+            return request("episodes.php", ott, { id: targetSeason.id, page: String(page) }).then(function (data) {
+                if (!data) return null;
+                var episodes = Array.isArray(data.episodes) ? data.episodes : [];
+                for (var j = 0; j < episodes.length; j++) {
+                    var item = episodes[j];
+                    if (item && item.id && parseInt(String(item.ep), 10) === Number(episodeNumber)) return String(item.id);
+                }
+                if (!(Number(data.nextPageShow) === 1 && Number(data.nextPage) > page)) return null;
+                return pageStep(page + 1);
+            });
+        }
+
+        return pageStep(1);
+    }
+
+    function getCatalogStreams(catalog, info, token, query) {
+        var isMovie = query.mediaType === "movie";
+        return findTitle(catalog.ott, info, query.mediaType).then(function (found) {
+            if (!found) return [];
+            var contentIdPromise = isMovie ? Promise.resolve(found.id) : findEpisodeId(catalog.ott, found.post, query.season, query.episode);
+            return contentIdPromise.then(function (contentId) {
+                if (!contentId) return [];
+                return request("player.php", catalog.ott, { id: contentId }, { usertoken: token }).then(function (player) {
+                    if (!player || player.status === "otp" || !hasValidStreamToken(player.video_link)) return [];
+
+                    var masterUrl = String(player.video_link);
+                    var streamHeaders = {
+                        "Referer": String(player.referer || REFERER),
+                        "User-Agent": S_UA
+                    };
+
+                    var label = "NetMirror \u2022 " + catalog.label;
+                    return [{
+                        name: label,
+                        title: label,
+                        url: masterUrl,
+                        quality: "Auto",
+                        type: "hls",
+                        headers: streamHeaders
+                    }];
+                });
+            });
+        });
+    }
+
+    function buildQuery() {
+        if (!/^\d+$/.test(String(tmdbId))) return null;
+        if (mediaType !== "movie" && mediaType !== "tv") return null;
+        if (mediaType === "tv" && (season == null || episode == null)) return null;
+        return { tmdbId: String(tmdbId), mediaType: mediaType, season: season, episode: episode };
+    }
+
+    var query = buildQuery();
+    if (!query) return Promise.resolve([]);
+
+    return runAll(["token", "info"], function (kind) {
+        return kind === "token" ? getUserToken() : fetchTmdbInfo(query.tmdbId, query.mediaType);
+    }).then(function (pair) {
+        var token = pair[0];
+        var info = pair[1];
+        if (!token) return [];
+        if (!info || !info.titles.length) return [];
+
+        return runAll(PLTFRMS, function (catalog) {
+            return getCatalogStreams(catalog, info, token, query);
+        }).then(function (results) {
+            var seenUrls = [];
+            var streams = [];
+            for (var i = 0; i < results.length; i++) {
+                var list = results[i] || [];
+                for (var j = 0; j < list.length; j++) {
+                    if (seenUrls.indexOf(list[j].url) !== -1) continue;
+                    seenUrls.push(list[j].url);
+                    streams.push(list[j]);
+                }
+            }
+            return streams;
+        });
+    }).then(null, function () {
+        return [];
+    });
 }
 
-function onSettings() {
-    return Promise.resolve([
-        { type: "header", label: "Dub Languages" },
-        ...LANGUAGES.map((entry) => ({
-            type: "toggle",
-            key: entry.key,
-            label: entry.label,
-            defaultValue: !!entry.def,
-        })),
-    ]);
-}
-
-module.exports = { getStreams, onSettings };
+module.exports = { getStreams: getStreams };
