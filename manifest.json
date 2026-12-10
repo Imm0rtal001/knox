@@ -242,16 +242,16 @@
       ]
     },
     {
-      "id": "toonworld4all",
-      "name": "Toonworld4all.",
-      "description": "Watch AnimeWorld India • Nuvio TV / Fire TV compatible",
+      "id": "hdplay4u",
+      "name": "Hdplay4u.",
+      "description": "Watch hdplay4u • Nuvio TV / Fire TV compatible",
       "version": "1.2.0",
       "author": "Imm0rtal001",
       "supportedTypes": [
         "movie",
         "tv"
       ],
-      "filename": "providers/toonworld4all.js",
+      "filename": "providers/hdplay4u.js",
       "enabled": true,
       "formats": [
         "m3u8"
