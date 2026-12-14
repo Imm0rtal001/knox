@@ -157,16 +157,16 @@
       ]
     },
     {
-      "id": "movielinkbd",
-      "name": "Movielinkbd.",
-      "description": "Provider: movielinkbd | Bangla, English, Hindi • Nuvio TV / Fire TV compatible",
+      "id": "uhdmovies",
+      "name": "Uhdmovies.",
+      "description": "Provider: uhdmovies | Bangla, English, Hindi • Nuvio TV / Fire TV compatible",
       "version": "3.3.0",
       "author": "Imm0rtal001",
       "supportedTypes": [
         "movie",
         "tv"
       ],
-      "filename": "providers/movielinkbd.js",
+      "filename": "providers/uhdmovies.js",
       "enabled": true,
       "formats": [
         "mkv",
