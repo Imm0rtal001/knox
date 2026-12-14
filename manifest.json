@@ -374,6 +374,37 @@
       ]
     },
     {
+      "id": "vegaplay",
+      "name": "VegaPlay.",
+      "description": "VegaPlay multi-audio HLS streaming for movies & series",
+      "version": "1.8.0",
+      "author": "Imm0rtal001",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/vegaplay.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "logo": "https://vegaplay.im/assets/img/play4u-mark.png",
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta",
+        "te"
+      ],
+      "category": "general",
+      "maxResolution": "4K",
+      "tags": [
+        "Nuvio",
+        "4K",
+        "Hindi"
+      ]
+    }
+  ],
+    {
       "id": "vegaMovies",
       "name": "VegaMovies.",
       "description": "VegaMovies streaming with high-quality direct links • Nuvio TV / Fire TV compatible | Fire TV: kept enabled; no overall response timeout.",
