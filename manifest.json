@@ -27,6 +27,36 @@
       ]
     },
      {
+      "id": "7movies",
+      "name": "7Movies.",
+      "description": "High-speed aggregator powered by 7movies.mn combining direct multi-GB Google CDN files (REMUX, BluRay, HDR, HEVC, Atmos) with parallel Cinezo/Punkflix/Vidbolt backends, multi-audio tagging, and multi-language WebVTT subtitles",
+      "version": "1.2.0",
+      "author": "Imm0rtal001",
+      "supportedTypes": [
+        "movie",
+        "tv",
+        "anime"
+      ],
+      "filename": "providers/7movies.js",
+      "enabled": true,
+      "hasSettings": false,
+      "formats": [
+        "mp4",
+        "mkv",
+        "m3u8"
+      ],
+      "logo": "https://7movies.mn/7-icon.png?v=2",
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta",
+        "te",
+        "ja",
+        "ko",
+        "multi"
+      ]
+    },
+     {
       "id": "a111477",
       "name": "A111477.",
       "description": "Only works on Android TV • Nuvio TV / Fire TV compatible",
