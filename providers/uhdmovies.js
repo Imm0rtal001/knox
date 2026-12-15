@@ -9,11 +9,11 @@
 /* =========================================================================
    CONFIG BLOCK: If site changes domain, update ONLY the URLs in this block.
    ========================================================================= */
-var BASE_URL = 'https://uhdmovies.ceo';
+var BASE_URL = 'https://uhdmovies.forum';
 var BACKUP_URLS = [
+    'https://uhdmovies.forum',
     'https://uhdmovies.ceo',
-    'https://uhdmovies.beauty',
-    'https://uhdmovies.us.org'
+    'https://uhdmovies.beauty'
 ];
 var NAUKRI_REFERER = 'https://en.thenaukriadda.in/';
 var DRIVESEED_BASE = 'https://driveseed.org';
