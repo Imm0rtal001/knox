@@ -1,6 +1,6 @@
 const cheerio = require("cheerio-without-node-native");
 const PROVIDER = "4kHdHub";
-const BASE_URL = "https://4khdhub.one";
+const BASE_URL = "https://4khdhub.lol";
 const MOBILE_UAS = [
     "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36",
     "Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Mobile Safari/537.36",
