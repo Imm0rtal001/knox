@@ -1,6 +1,6 @@
 {
   "name": "Knox Providers",
-  "version": "5.0.0",
+  "version": "5.2.0",
   "scrapers": [
     {
       "id": "4khdhub",
@@ -315,8 +315,8 @@
       ]
     },
     {
-      "id": "vidnest.",
-      "name": "Vidnest.",
+      "id": "mlsbd.",
+      "name": "Mlsbd.",
       "description": "Only works on Android TV • Nuvio TV / Fire TV compatible",
       "version": "1.7.1",
       "author": "Imm0rtal001",
@@ -324,7 +324,7 @@
         "movie",
         "tv"
       ],
-      "filename": "providers/Vidnest.js",
+      "filename": "providers/mlsbd.js",
       "enabled": true,
       "formats": [
         "mp4",
