@@ -79,18 +79,30 @@
       ]
     },
     {
-      "id": "moviebox",
-      "name": "MovieBox.",
-      "description": "MovieBox streaming with multiple language support (DASH + MP4)",
-      "version": "1.3.0",
+       "id": "moviebox",
+      "name": "moviebox.",
+      "description": "MovieBox • Up-to 4k • Multi Dub",
+      "version": "1.7.0",
       "author": "Imm0rtal001",
-      "supportedTypes": ["movie", "tv"],
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
       "filename": "providers/moviebox.js",
       "enabled": true,
-      "hasSettings": true,
-      "formats": ["mp4", "mpd"],
-      "logo": "https://i.postimg.cc/TPwkfqHh/moviebox.png",
-      "contentLanguage": ["en", "hi", "ta", "te"]
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mpd"
+      ],
+      "logo": "",
+      "contentLanguage": [
+        "en",
+        "hi",
+        "bn"
+      ],
+      "hasSettings": true
+
     },
     {
       "id": "hicine",
