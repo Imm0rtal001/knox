@@ -87,7 +87,7 @@
       "supportedTypes": ["movie", "tv"],
       "filename": "providers/moviebox.js",
       "enabled": true,
-      "hasSettings": false,
+      "hasSettings": true,
       "formats": ["mp4", "mpd"],
       "logo": "https://i.postimg.cc/TPwkfqHh/moviebox.png",
       "contentLanguage": ["en", "hi", "ta", "te"]
