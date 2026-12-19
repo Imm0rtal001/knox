@@ -159,8 +159,8 @@ function getStreams(tmdbId, mediaType, season, episode) {
         var names = (stream.languages || [])
             .map(function (language) { return language && language.name; })
             .filter(Boolean);
-        if (names.length > 2) return "Play4u \u2022 Multi-Dub";
-        return names.length ? "Play4u \u2022 " + names.join(" \u2022 ") : "Play4u";
+        if (names.length > 2) return "Vegaplay \u2022 Multi-Dub";
+        return names.length ? "Vegaplay \u2022 " + names.join(" \u2022 ") : "Vegaplay";
     }
 
     function collect(streams, pageKey) {
@@ -410,7 +410,7 @@ function getStreams(tmdbId, mediaType, season, episode) {
         });
 }
 
-module.exports = { getStreams: getStreams };const BASE_URL = "https://play4u.org";
+module.exports = { getStreams: getStreams };const BASE_URL = "https://vegaplay.im";
 const TMDB_API = "https://api.themoviedb.org/3";
 const TMDB_KEY = (typeof TMDB_API_KEY !== "undefined" && TMDB_API_KEY) || "307b7b8ef035c6aa336900aef4e203bd";
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36";
@@ -494,8 +494,8 @@ function formatQuality(height) {
 
 function buildLabel(stream) {
     const names = (stream.languages || []).map(function (l) { return l && l.name; }).filter(Boolean);
-    if (names.length > 2) return "Play4u \u2022 Multi-Dub";
-    return names.length ? "Play4u \u2022 " + names.join(" \u2022 ") : "Play4u";
+    if (names.length > 2) return "Vegaplay \u2022 Multi-Dub";
+    return names.length ? "Vegaplay \u2022 " + names.join(" \u2022 ") : "Vegaplay";
 }
 
 async function getStreams(tmdbId, mediaType, season, episode) {
