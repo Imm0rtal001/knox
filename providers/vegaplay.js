@@ -155,6 +155,66 @@ function getStreams(tmdbId, mediaType, season, episode) {
         return best;
     }
 
+    function formatSize(value) {
+        if (value == null || value === "") return "";
+        if (typeof value === "string" && isNaN(Number(value))) return value;
+        var bytes = Number(value);
+        if (!(bytes > 0)) return "";
+        if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(2) + " GB";
+        if (bytes >= 1048576) return (bytes / 1048576).toFixed(0) + " MB";
+        return "";
+    }
+
+    function sizeOf(stream) {
+        var direct = [stream.size, stream.file_size, stream.filesize, stream.bytes];
+        var i;
+        for (i = 0; i < direct.length; i++) {
+            var text = formatSize(direct[i]);
+            if (text) return text;
+        }
+        var qualities = stream.qualities || [];
+        for (i = qualities.length - 1; i >= 0; i--) {
+            var q = qualities[i] || {};
+            var qText = formatSize(q.size || q.file_size || q.filesize || q.bytes);
+            if (qText) return qText;
+        }
+        return "";
+    }
+
+    function languageNames(stream) {
+        return (stream.languages || [])
+            .map(function (language) { return language && language.name; })
+            .filter(Boolean);
+    }
+
+    function qualityText(height) {
+        return height >= 2160 ? "4K" : height + "p";
+    }
+
+    function titleInfo(query, imdbId) {
+        var isNumeric = /^\d+$/.test(query.id);
+        var url = isNumeric
+            ? TMDB_URL + "/" + (query.isSeries ? "tv" : "movie") + "/" + query.id + "?api_key=" + encodeURIComponent(TMDB_KEY)
+            : TMDB_URL + "/find/" + imdbId + "?external_source=imdb_id&api_key=" + encodeURIComponent(TMDB_KEY);
+        return fetchJson(url, { "User-Agent": USER_AGENT }).then(function (data) {
+            if (data && !isNumeric) {
+                var list = query.isSeries ? data.tv_results : data.movie_results;
+                data = list && list[0];
+            }
+            if (!data) return null;
+            var date = data.release_date || data.first_air_date || "";
+            return { name: data.title || data.name || "", year: date.substring(0, 4) };
+        });
+    }
+
+    function displayTitle(info, query) {
+        if (!info || !info.name) return "";
+        var text = info.name;
+        if (query.isSeries) text += " S" + pad(season) + "E" + pad(episode);
+        else if (info.year) text += " (" + info.year + ")";
+        return text;
+    }
+
     function labelOf(stream) {
         var names = (stream.languages || [])
             .map(function (language) { return language && language.name; })
@@ -173,7 +233,9 @@ function getStreams(tmdbId, mediaType, season, episode) {
                     order: index,
                     height: heightOf(stream),
                     url: withHlsHint(decoded),
-                    label: labelOf(stream)
+                    label: labelOf(stream),
+                    languages: languageNames(stream),
+                    size: sizeOf(stream)
                 };
             });
     }
@@ -193,11 +255,16 @@ function getStreams(tmdbId, mediaType, season, episode) {
             });
     }
 
-    function toStream(candidate) {
+    function toStream(candidate, movieTitle) {
         var label = (IS_TV && mediaType === "tv" ? "" : sortTag(candidate.height >= 2160 ? 3 : candidate.height >= 1440 ? 2 : 1)) + candidate.label;
+        var lines = [];
+        if (movieTitle) lines.push("\uD83C\uDFAC " + movieTitle);
+        lines.push("\uD83D\uDCFA " + qualityText(candidate.height));
+        if (candidate.languages.length) lines.push("\uD83C\uDF10 " + candidate.languages.join(", "));
+        if (candidate.size) lines.push("\uD83D\uDCBE " + candidate.size);
         return {
-            name: label,
-            title: label,
+            name: label + " " + qualityText(candidate.height),
+            title: lines.join("\n"),
             url: candidate.url,
             quality: candidate.height + "p",
             headers: { "User-Agent": USER_AGENT, Referer: BASE_URL + "/", Origin: BASE_URL }
@@ -390,13 +457,19 @@ function getStreams(tmdbId, mediaType, season, episode) {
 
     function load(query, imdbId) {
         if (!imdbId) return [];
-        return fetchText(pageUrlOf(query, imdbId), { "User-Agent": USER_AGENT, Referer: BASE_URL + "/" })
-            .then(function (html) {
-                var state = html && readState(html);
-                if (state) unlockPlay(state);
-                if (!state || !state.ok || !Array.isArray(state.streams)) return [];
-                return select(collect(state.streams, readPageXorKey(html))).map(toStream);
+        return Promise.all([
+            fetchText(pageUrlOf(query, imdbId), { "User-Agent": USER_AGENT, Referer: BASE_URL + "/" }),
+            titleInfo(query, imdbId).then(null, function () { return null; })
+        ]).then(function (results) {
+            var html = results[0];
+            var movieTitle = displayTitle(results[1], query);
+            var state = html && readState(html);
+            if (state) unlockPlay(state);
+            if (!state || !state.ok || !Array.isArray(state.streams)) return [];
+            return select(collect(state.streams, readPageXorKey(html))).map(function (candidate) {
+                return toStream(candidate, movieTitle);
             });
+        });
     }
 
     var query = buildQuery();
@@ -410,4 +483,186 @@ function getStreams(tmdbId, mediaType, season, episode) {
         });
 }
 
-module.exports = { getStreams: getStreams };
+module.exports = { getStreams: getStreams };const BASE_URL = "https://vegaplay.im";
+const TMDB_API = "https://api.themoviedb.org/3";
+const TMDB_KEY = (typeof TMDB_API_KEY !== "undefined" && TMDB_API_KEY) || "307b7b8ef035c6aa336900aef4e203bd";
+const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36";
+
+async function fetchText(url, headers) {
+    try {
+        const response = await fetch(url, { headers });
+        return response.ok ? await response.text() : null;
+    } catch (error) {
+        return null;
+    }
+}
+
+function decodeSealedUrl(value, overrideKey) {
+    if (!value.startsWith("pa!~")) return value;
+    try {
+        const key = overrideKey || atob("cGE0dS1zdHJlYW0tc2VhbC12MQ==");
+        const base64 = value.slice(4).replace(/-/g, "+").replace(/_/g, "/");
+        const binary = atob(base64 + "=".repeat((4 - base64.length % 4) % 4));
+        return Array.from(binary, (char, i) =>
+            String.fromCharCode(char.charCodeAt(0) ^ key.charCodeAt(i % key.length))
+        ).join("");
+    } catch (error) {
+        return "";
+    }
+}
+
+function readPageXorKey(html) {
+    const found = html.match(/window\.__PA_SEAL_KEY__\s*=\s*"([^"]+)"/);
+    return found ? found[1] : null;
+}
+
+function looksPlayableUrl(candidate) {
+    if (typeof candidate !== "string" || candidate.length < 16) return false;
+    if (!/^https?:\/\/[A-Za-z0-9.-]+(:\d+)?\//.test(candidate)) return false;
+    return !/[\x00-\x20\x7f-\uffff]/.test(candidate);
+}
+
+function withHlsHint(candidate) {
+    if (!looksPlayableUrl(candidate)) return null;
+    return candidate + (candidate.indexOf("?") < 0 ? "?type=.m3u8" : "&type=.m3u8");
+}
+
+async function resolveImdbId(id, isSeries) {
+    if (/^tt\d+$/.test(id)) return id;
+    if (!/^\d+$/.test(id)) return null;
+    const text = await fetchText(
+        `${TMDB_API}/${isSeries ? "tv" : "movie"}/${id}/external_ids?api_key=${encodeURIComponent(TMDB_KEY)}`,
+        { "User-Agent": USER_AGENT, Accept: "application/json" }
+    );
+    try {
+        return JSON.parse(text).imdb_id || null;
+    } catch (error) {
+        return null;
+    }
+}
+
+function extractPlayerState(html) {
+    const marker = html.indexOf("window.__PA_PLAY__");
+    const start = marker < 0 ? -1 : html.indexOf("{", marker);
+    if (start < 0) return null;
+    for (let end = html.indexOf("}", start); end >= 0; end = html.indexOf("}", end + 1)) {
+        try {
+            return JSON.parse(html.slice(start, end + 1));
+        } catch (error) { }
+    }
+    return null;
+}
+
+function getHeight(stream) {
+    const heights = (stream.qualities || []).map(function (q) {
+        const match = String(q.label || q.slug || "").match(/\d{3,4}/);
+        return parseInt(q.height, 10) || (match ? parseInt(match[0], 10) : 0);
+    });
+    return Math.max(0, ...heights);
+}
+
+function formatQuality(height) {
+    return height >= 2160 ? "4K" : `${height}p`;
+}
+
+function formatSize(value) {
+    if (value == null || value === "") return "";
+    if (typeof value === "string" && isNaN(Number(value))) return value;
+    const bytes = Number(value);
+    if (!(bytes > 0)) return "";
+    if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(2) + " GB";
+    if (bytes >= 1048576) return (bytes / 1048576).toFixed(0) + " MB";
+    return "";
+}
+
+function getSize(stream) {
+    for (const value of [stream.size, stream.file_size, stream.filesize, stream.bytes]) {
+        const text = formatSize(value);
+        if (text) return text;
+    }
+    const qualities = stream.qualities || [];
+    for (let i = qualities.length - 1; i >= 0; i--) {
+        const q = qualities[i] || {};
+        const text = formatSize(q.size || q.file_size || q.filesize || q.bytes);
+        if (text) return text;
+    }
+    return "";
+}
+
+function getLanguages(stream) {
+    return (stream.languages || []).map(function (l) { return l && l.name; }).filter(Boolean);
+}
+
+async function fetchTitle(id, isSeries, imdbId, season, episode) {
+    const isNumeric = /^\d+$/.test(id);
+    const url = isNumeric
+        ? `${TMDB_API}/${isSeries ? "tv" : "movie"}/${id}?api_key=${encodeURIComponent(TMDB_KEY)}`
+        : `${TMDB_API}/find/${imdbId}?external_source=imdb_id&api_key=${encodeURIComponent(TMDB_KEY)}`;
+    const text = await fetchText(url, { "User-Agent": USER_AGENT, Accept: "application/json" });
+    try {
+        let data = JSON.parse(text);
+        if (!isNumeric) data = ((isSeries ? data.tv_results : data.movie_results) || [])[0];
+        if (!data) return "";
+        const name = data.title || data.name || "";
+        if (!name) return "";
+        if (isSeries) return `${name} S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
+        const year = (data.release_date || "").slice(0, 4);
+        return year ? `${name} (${year})` : name;
+    } catch (error) {
+        return "";
+    }
+}
+
+function buildLabel(stream) {
+    const names = (stream.languages || []).map(function (l) { return l && l.name; }).filter(Boolean);
+    if (names.length > 2) return "Vegaplay \u2022 Multi-Dub";
+    return names.length ? "Vegaplay \u2022 " + names.join(" \u2022 ") : "Vegaplay";
+}
+
+async function getStreams(tmdbId, mediaType, season, episode) {
+    try {
+        const isSeries = mediaType === "tv";
+        if (isSeries && (season == null || episode == null)) return [];
+
+        const imdbId = await resolveImdbId(String(tmdbId || "").trim(), isSeries);
+        if (!imdbId) return [];
+
+        const pad = function (n) { return String(n).padStart(2, "0"); };
+        const pageUrl = isSeries
+            ? `${BASE_URL}/series/${imdbId}/s-${pad(season)}/ep-${pad(episode)}`
+            : `${BASE_URL}/watch/${imdbId}`;
+
+        const [html, movieTitle] = await Promise.all([
+            fetchText(pageUrl, { "User-Agent": USER_AGENT, Referer: `${BASE_URL}/` }),
+            fetchTitle(String(tmdbId || "").trim(), isSeries, imdbId, season, episode).catch(function () { return ""; })
+        ]);
+        const state = html && extractPlayerState(html);
+        if (!state || !state.ok || !Array.isArray(state.streams)) return [];
+
+        const siteKey = readPageXorKey(html);
+        const headers = { "User-Agent": USER_AGENT, Referer: `${BASE_URL}/`, Origin: BASE_URL };
+        const seen = new Set();
+
+        return state.streams
+            .filter(function (s) { return s && s.m3u8_url; })
+            .map(function (s) {
+                let decoded = decodeSealedUrl(s.m3u8_url, siteKey);
+                if (!looksPlayableUrl(decoded) && siteKey) decoded = decodeSealedUrl(s.m3u8_url);
+                return { height: getHeight(s), url: withHlsHint(decoded), label: buildLabel(s), languages: getLanguages(s), size: getSize(s) };
+            })
+            .filter(function (s) { return s.height >= 1080 && s.url && !seen.has(s.url) && seen.add(s.url); })
+            .sort(function (a, b) { return b.height - a.height; })
+            .map(function (s) {
+                const lines = [];
+                if (movieTitle) lines.push(`\uD83C\uDFAC ${movieTitle}`);
+                lines.push(`\uD83D\uDCFA ${formatQuality(s.height)}`);
+                if (s.languages.length) lines.push(`\uD83C\uDF10 ${s.languages.join(", ")}`);
+                if (s.size) lines.push(`\uD83D\uDCBE ${s.size}`);
+                return { name: `${s.label} ${formatQuality(s.height)}`, title: lines.join("\n"), url: s.url, quality: formatQuality(s.height), type: "hls", isM3u8: true, headers };
+            });
+    } catch (error) {
+        return [];
+    }
+}
+
+module.exports = { getStreams };
