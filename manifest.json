@@ -88,7 +88,7 @@
         "movie",
         "tv"
       ],
-      "filename": "providers/moviebox.js",
+      "filename": "https://cdn.eclipsia.dpdns.org/providers/mavonyx.js",
       "enabled": true,
       "formats": [
         "mp4",
