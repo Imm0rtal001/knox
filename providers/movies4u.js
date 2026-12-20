@@ -11,12 +11,12 @@
 /* =========================================================================
    CONFIG BLOCK: If site changes domain, update ONLY the URLs in this block.
    ========================================================================= */
-var BASE_URL = 'https://new11.movies4u.garden';
+var BASE_URL = 'https://movies4u.fast';
 var BACKUP_URLS = [
-    'https://new11.movies4u.garden',
-    'https://movies4u.hot'
+    'https://movies4u.fast',
+    'https://movies4u.cc'
 ];
-var GATEWAY_HOST = 'm4ulinks.xyz';
+var GATEWAY_HOST = 'mdrive.sbs';
 var VCLOUD_HOST = 'vcloud.my';
 var HUBCLOUD_HOST = 'hubcloud.mov';
 var GAMERXYT_HOST = 'gamerxyt.com';
