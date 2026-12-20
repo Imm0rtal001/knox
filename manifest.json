@@ -305,16 +305,16 @@
       ]
     },
      {
-      "id": "reanime",
-      "name": "Reanime.",
-      "description": "Re:ANIME • Sub/Dub • Anime",
+      "id": "1tamilmv",
+      "name": "1Tamilmv.",
+      "description": "Watch 1tamilmv • Nuvio TV / Fire TV compatible",
       "version": "1.4.0",
       "author": "Imm0rtal001",
       "supportedTypes": [
         "movie",
         "tv"
       ],
-      "filename": "providers/reanime.js",
+      "filename": "providers/1tamilmv.js",
       "enabled": true,
       "formats": [
         "mkv"
