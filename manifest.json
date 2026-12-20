@@ -236,16 +236,16 @@
       ]
     },
      {
-      "id": "anikage",
-      "name": "Anikage.",
-      "description": "h!anime • Sub/Dub • Anime",
+      "id": "movies4u",
+      "name": "Movies4u.",
+      "description": "movies4u | Multi-Lang • Nuvio TV / Fire TV compatible",
       "version": "1.3.0",
       "author": "Imm0rtal001",
       "supportedTypes": [
         "movie",
         "tv"
       ],
-      "filename": "providers/anikage.js",
+      "filename": "providers/movies4u.js",
       "enabled": true,
       "formats": [
         "mp4",
