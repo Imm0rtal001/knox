@@ -359,6 +359,7 @@
       ],
       "filename": "providers/hdhub4u.js",
       "enabled": true,
+      "hasSettings": true,
       "formats": [
         "mp4",
         "m3u8"
