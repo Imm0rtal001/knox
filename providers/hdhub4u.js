@@ -10,7 +10,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
 };
 const cheerio = require("cheerio-without-node-native");
 const BASE_URL = "https://new18.hdhub4u.cl";
-const SEARCH_ENDPOINT = "https://search.pingora.fyi";
+const SEARCH_ENDPOINT = "https://search.pingora.fyi/collections/post/documents/search";
 const TMDB_ENDPOINT = "https://api.themoviedb.org/3";
 const TMDB_KEY = "307b7b8ef035c6aa336900aef4e203bd";
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36";
