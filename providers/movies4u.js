@@ -1,5 +1,5 @@
 /**
- * Movies4u Provider Plugin for Euthopiar / Universal Streaming Architecture
+ * Movies4u
  *
  * Bollywood, Hollywood, South Indian Dubbed, and multi-season Web Series provider
  * powered by movies4u.fast WP-JSON search (with HTML search & mirror failover),
