@@ -2,6 +2,7 @@ const cheerio = require('cheerio-without-node-native');
 const PROVIDER = "Rogmovies";
 const BASE_URL = "https://rogmovies.hair";
 const TMDB_API = "https://api.themoviedb.org/3";
+const TMDB_API_KEY = (typeof process !== 'undefined' && process.env && process.env.TMDB_API_KEY) || "307b7b8ef035c6aa336900aef4e203bd";
 const HC_URL = "https://hubcloud.mov";
 const VC_URL = "https://vcloud.my";
 const MAX_1080P = 4;
@@ -14,19 +15,27 @@ const MOBILE_UAS = [
     'Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Mobile Safari/537.36'
 ];
 
-let count1080p = 0;
+const pickUA = () => MOBILE_UAS[Math.floor(Math.random() * MOBILE_UAS.length)];
 
-const mobileHdrs = () => ({
-    "User-Agent": MOBILE_UAS[Math.floor(Math.random() * MOBILE_UAS.length)],
+const jsonHdrs = () => ({
+    "User-Agent": pickUA(),
     "Accept": "application/json, text/plain, */*",
     "Accept-Language": "en-US,en;q=0.9",
     "Referer": BASE_URL + "/"
+});
+
+const htmlHdrs = (referer) => ({
+    "User-Agent": pickUA(),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": referer || BASE_URL + "/"
 });
 
 const origin = url => { try { const p = url.split('//'); return p[0] + '//' + p[1].split('/')[0]; } catch (e) { return url; } };
 const fixUrl = url => !url ? '' : url.startsWith('https://') ? url : url.startsWith('http://') ? 'https://' + url.slice(7) : url.startsWith('//') ? 'https:' + url : BASE_URL + (url.startsWith('/') ? '' : '/') + url;
 const normalizeQ = q => { if (!q) return null; const l = q.toLowerCase(); return (l === '4k' || l === '4kp') ? '2160p' : ALLOWED_Q.includes(l) ? l : null; };
 const parseQ = t => { const m = String(t || '').match(/(2160|1080|720|480|1440)\s*P/i); return m ? m[1].toLowerCase() + 'p' : /4K|UHD/i.test(t) ? '2160p' : /1440|2K/i.test(t) ? '1440p' : 'HD'; };
+const parseQOrFallback = (t, fb) => { const q = parseQ(t); return q !== 'HD' ? q : (fb || 'HD'); };
 const decodeEnt = s => (s || '').replace(/&#8211;|&#8212;|&ndash;|&mdash;/g, '-').replace(/&#038;|&amp;/g, '&').replace(/&#8217;/g, "'").replace(/&quot;/g, '"');
 
 function getSortTag(rank) {
@@ -48,6 +57,7 @@ async function fetchSafe(url, opts = {}) {
             }
         });
     } catch (e) {
+        console.error(`[${PROVIDER}] fetch failed for ${url}:`, e.message || e);
         return null;
     }
 }
@@ -58,6 +68,7 @@ const fetchJson = async (url, opts = {}) => {
         if (!r || !r.ok) return null;
         return await r.json();
     } catch (e) {
+        console.error(`[${PROVIDER}] JSON parse failed for ${url}:`, e.message || e);
         return null;
     }
 };
@@ -68,14 +79,15 @@ const fetchHtml = async (url, opts = {}) => {
         if (!r || !r.ok) return null;
         return cheerio.load(await r.text());
     } catch (e) {
+        console.error(`[${PROVIDER}] HTML fetch failed for ${url}:`, e.message || e);
         return null;
     }
 };
 
-function makeStream(_, title, url, quality, headers, mediaInfo, fallbackQ = 'HD') {
+function makeStream(ctx, hostHint, title, url, quality, headers, mediaInfo, fallbackQ = 'HD') {
     if (!url || !url.startsWith('https://')) return null;
     const nq = normalizeQ(quality) || normalizeQ(fallbackQ);
-    if (!nq || (nq === '1080p' && count1080p >= MAX_1080P)) return null;
+    if (!nq || (nq === '1080p' && ctx.count1080p >= MAX_1080P)) return null;
 
     const t = decodeEnt(title || '').replace(/[\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
     const sizeM = t.match(/\[\s*(\d+(?:\.\d+)?\s*[MG]B)\s*\]/i);
@@ -96,9 +108,15 @@ function makeStream(_, title, url, quality, headers, mediaInfo, fallbackQ = 'HD'
 
     const langs = /dual|hindi\-eng|eng\-hin/i.test(t) ? 'English • Hindi' : ([/english|eng/i.test(t) && 'English', /hindi|hin/i.test(t) && 'Hindi'].filter(Boolean).join(' • ') || 'English');
     const lUrl = url.toLowerCase();
-    const host = (lUrl.includes('hubcloud') || lUrl.includes('/hub2/') || lUrl.includes('homelander.buzz') || lUrl.includes('whistle.lat') || lUrl.includes('mandalorian.buzz')) ? 'HubCloud' : (lUrl.includes('.r2.dev') || lUrl.includes('vcloud')) ? 'vCloud' : '';
+    const host = (lUrl.includes('hubcloud') || lUrl.includes('/hub2/') || lUrl.includes('homelander.buzz') || lUrl.includes('whistle.lat') || lUrl.includes('mandalorian.buzz'))
+        ? 'HubCloud'
+        : (lUrl.includes('.r2.dev') || lUrl.includes('vcloud'))
+            ? 'vCloud'
+            : lUrl.includes('.workers.dev')
+                ? 'Worker'
+                : (hostHint || '');
 
-    if (nq === '1080p') count1080p++;
+    if (nq === '1080p') ctx.count1080p++;
 
     const sortTag = getSortTag(Q_WEIGHTS[nq] || 0);
     const shortLabel = `${PROVIDER} • ${nq.toUpperCase()}${imax}${host ? ' • ' + host : ''}`;
@@ -116,7 +134,14 @@ function makeStream(_, title, url, quality, headers, mediaInfo, fallbackQ = 'HD'
 }
 
 const dedupe = streams => { const s = new Set(); return (streams || []).filter(x => x && x.url && !s.has(x.url) && s.add(x.url)); };
-const isHubVc = s => { if (!s || !s.url) return false; const l = s.url.toLowerCase(); return l.includes('hubcloud') || l.includes('vcloud') || l.includes('/hub2/') || l.includes('homelander.buzz') || l.includes('whistle.lat') || l.includes('mandalorian.buzz') || l.includes('.r2.dev') || (s.name && (s.name.includes('HubCloud') || s.name.includes('vCloud'))); };
+const isHubVc = s => {
+    if (!s || !s.url) return false;
+    const l = s.url.toLowerCase();
+    return l.includes('hubcloud') || l.includes('vcloud') || l.includes('/hub2/') ||
+        l.includes('homelander.buzz') || l.includes('whistle.lat') || l.includes('mandalorian.buzz') ||
+        l.includes('.r2.dev') || l.includes('.workers.dev') ||
+        (s.name && (s.name.includes('HubCloud') || s.name.includes('vCloud') || s.name.includes('Worker')));
+};
 
 function isStrictMatch(reqTitle, reqYear, scrTitle, scrYear, alts = []) {
     if (!scrTitle) return false;
@@ -128,6 +153,10 @@ function isStrictMatch(reqTitle, reqYear, scrTitle, scrYear, alts = []) {
 
 async function getTMDBInfo(tmdbId, mediaType) {
     const t = mediaType === 'tv' ? 'tv' : 'movie';
+    if (!TMDB_API_KEY || TMDB_API_KEY === 'YOUR_TMDB_API_KEY') {
+        console.error(`[${PROVIDER}] TMDB_API_KEY is not configured.`);
+        return { title: String(tmdbId), year: null, imdbId: null, altTitles: [] };
+    }
     try {
         const d = await fetchJson(`${TMDB_API}/${t}/${tmdbId}?api_key=${TMDB_API_KEY}&append_to_response=external_ids,alternative_titles`);
         if (d) {
@@ -139,24 +168,33 @@ async function getTMDBInfo(tmdbId, mediaType) {
                 altTitles: alts
             };
         }
-    } catch (e) { }
+    } catch (e) {
+        console.error(`[${PROVIDER}] getTMDBInfo failed:`, e.message || e);
+    }
     return { title: String(tmdbId), year: null, imdbId: null, altTitles: [] };
 }
 
 async function searchByTitle(query, year) {
     if (!query) return [];
-    const d = await fetchJson(`${BASE_URL}/search.php?q=${encodeURIComponent(query + (year ? ' ' + year : ''))}&page=1&per_page=15`, { headers: mobileHdrs() });
+    const fullQuery = year ? `${query} ${year}` : query;
+    const d = await fetchJson(`${BASE_URL}/search.php?q=${encodeURIComponent(fullQuery)}&page=1&per_page=15`, { headers: jsonHdrs() });
     if (!d || !d.hits || !d.hits.length) return [];
     return d.hits.map(h => {
         const doc = h.document || {}, title = (doc.post_title || '').replace(/Download\s*/gi, '').trim();
-        return { postId: String(doc.id || ''), title, permalink: doc.permalink || '', imdbId: doc.imdb_id || '', year: (Array.isArray(doc.category) ? doc.category.find(c => /^(19|20)\d{2}$/.test(String(c).trim())) : null) || (title.match(/\b(19|20)\d{2}\b/) || [null])[0] };
+        return {
+            postId: String(doc.id || ''),
+            title,
+            permalink: doc.permalink || '',
+            imdbId: doc.imdb_id || '',
+            year: (Array.isArray(doc.category) ? doc.category.find(c => /^(19|20)\d{2}$/.test(String(c).trim())) : null) || (title.match(/\b(19|20)\d{2}\b/) || [null])[0]
+        };
     });
 }
 
 async function fetchPostContent(postId, link) {
     if (!postId) return null;
     try {
-        const r = await fetchSafe(`${BASE_URL}/wp-json/wp/v2/posts/${postId}`, { headers: mobileHdrs() });
+        const r = await fetchSafe(`${BASE_URL}/wp-json/wp/v2/posts/${postId}`, { headers: jsonHdrs() });
         if (r && r.ok) {
             const json = await r.json();
             if (json && json.content && json.content.rendered && /nexdrive|vcloud|hubcloud|fastdl|genxfm/i.test(json.content.rendered))
@@ -164,8 +202,11 @@ async function fetchPostContent(postId, link) {
         }
     } catch (e) { }
     try {
-        const $ = await fetchHtml(link ? fixUrl(link) : `${BASE_URL}/?p=${postId}`, { headers: mobileHdrs() });
-        if ($) { const html = $('.entry-content').html() || $('.post-content').html(); if (html) return { title: $('title').text().replace(/Download\s*/gi, '').trim(), html }; }
+        const $ = await fetchHtml(link ? fixUrl(link) : `${BASE_URL}/?p=${postId}`, { headers: htmlHdrs() });
+        if ($) {
+            const html = $('.entry-content').html() || $('.post-content').html();
+            if (html) return { title: $('title').text().replace(/Download\s*/gi, '').trim(), html };
+        }
     } catch (e) { }
     return null;
 }
@@ -215,14 +256,20 @@ function extractSeasonFromContent(html, season) {
     return clean.substring(tb.index, nb ? nb.index : clean.length);
 }
 
-async function extractSingleVc(vcUrl, referer, targetSeason, targetEp, label, fallbackQ, mediaInfo) {
+async function extractSingleVc(ctx, vcUrl, referer, targetSeason, targetEp, label, fallbackQ, mediaInfo) {
     const streams = [], lower = vcUrl.toLowerCase();
     if (!vcUrl.startsWith('https://') || (!lower.includes('vcloud') && !lower.includes('hubcloud') && !lower.includes('nexdrive') && !lower.includes('fastdl'))) return streams;
 
-    const isHub = lower.includes('hubcloud'), latestBase = isHub ? HC_URL : VC_URL, cur = origin(vcUrl);
-    const newUrl = (cur !== latestBase && (vcUrl.includes('vcloud') || vcUrl.includes('hubcloud'))) ? vcUrl.replace(cur, latestBase) : vcUrl;
-
-    const $ = await fetchHtml(newUrl, { headers: { ...mobileHdrs(), 'Referer': referer || BASE_URL + '/', 'Cookie': 'xla=s4t' }, redirect: 'manual' });
+    // Try the original URL first; fall back to HC_URL/VC_URL if unreachable
+    let $ = await fetchHtml(vcUrl, { headers: { ...htmlHdrs(referer), 'Cookie': 'xla=s4t' } });
+    let newUrl = vcUrl;
+    if (!$) {
+        const isHub = lower.includes('hubcloud'), latestBase = isHub ? HC_URL : VC_URL, cur = origin(vcUrl);
+        if (cur !== latestBase && (lower.includes('vcloud') || lower.includes('hubcloud'))) {
+            newUrl = vcUrl.replace(cur, latestBase);
+            $ = await fetchHtml(newUrl, { headers: { ...htmlHdrs(referer), 'Cookie': 'xla=s4t' } });
+        }
+    }
     if (!$) return streams;
 
     const raw = $.html(), pageTitle = $('title').text() || '';
@@ -233,7 +280,8 @@ async function extractSingleVc(vcUrl, referer, targetSeason, targetEp, label, fa
     }
 
     const headerText = $('div.card-header').text() || '';
-    let quality = parseQ(headerText) || fallbackQ || 'HD';
+    const quality = parseQOrFallback(headerText, fallbackQ);
+    const pushStream = s => { if (s && s.url) streams.push(s); };
     const tasks = [];
     const synced = href => href.includes('?') ? href + '&s=' + (1 + new Date().getMinutes()) : href + '?s=' + (1 + new Date().getMinutes());
 
@@ -242,7 +290,7 @@ async function extractSingleVc(vcUrl, referer, targetSeason, targetEp, label, fa
     let bridgeUrl = varAtob ? (function () { try { return atob(atob(varAtob[1])); } catch (e) { return varAtob[1]; } })() : varUrl ? varUrl[1] : '';
 
     if (bridgeUrl && bridgeUrl.includes('.workers.dev') && bridgeUrl.startsWith('https://')) {
-        tasks.push(() => streams.push(makeStream('Worker', (label || 'Worker') + ' [' + headerText + ']', synced(bridgeUrl), quality, { 'Referer': newUrl }, mediaInfo, fallbackQ)));
+        tasks.push(() => pushStream(makeStream(ctx, 'Worker', (label || 'Worker') + ' [' + headerText + ']', synced(bridgeUrl), quality, { 'Referer': newUrl }, mediaInfo, fallbackQ)));
         bridgeUrl = '';
     }
 
@@ -250,9 +298,9 @@ async function extractSingleVc(vcUrl, referer, targetSeason, targetEp, label, fa
     $('a.btn, a').each((_, el) => {
         const href = $(el).attr('href') || '', text = ($(el).text() || '').trim(), lt = text.toLowerCase();
         if (!href || href === '#' || !href.startsWith('https://') || href.toLowerCase().includes('.zip') || skipBtn(lt)) return;
-        if (lt.includes('fslv2')) tasks.push(() => streams.push(makeStream('FSLv2', (label || text) + ' [' + headerText + ']', href, quality, { 'Referer': newUrl }, mediaInfo, fallbackQ)));
-        else if (lt.includes('fsl')) tasks.push(() => streams.push(makeStream('FSL', (label || text) + ' [' + headerText + ']', synced(href), quality, { 'Referer': newUrl }, mediaInfo, fallbackQ)));
-        else if (lt.includes('worker')) tasks.push(() => streams.push(makeStream('Worker', (label || text) + ' [' + headerText + ']', synced(href), quality, { 'Referer': newUrl }, mediaInfo, fallbackQ)));
+        if (lt.includes('fslv2')) tasks.push(() => pushStream(makeStream(ctx, 'FSLv2', (label || text) + ' [' + headerText + ']', href, quality, { 'Referer': newUrl }, mediaInfo, fallbackQ)));
+        else if (lt.includes('fsl')) tasks.push(() => pushStream(makeStream(ctx, 'FSL', (label || text) + ' [' + headerText + ']', synced(href), quality, { 'Referer': newUrl }, mediaInfo, fallbackQ)));
+        else if (lt.includes('worker')) tasks.push(() => pushStream(makeStream(ctx, 'Worker', (label || text) + ' [' + headerText + ']', synced(href), quality, { 'Referer': newUrl }, mediaInfo, fallbackQ)));
     });
 
     if (tasks.length) { tasks.forEach(fn => fn()); return streams; }
@@ -263,66 +311,77 @@ async function extractSingleVc(vcUrl, referer, targetSeason, targetEp, label, fa
     }
     if (!bridgeUrl) {
         const redir = $('a[href*="vcloud.zip"]').filter((_, el) => { const h = $(el).attr('href') || ''; return !h.includes('/api/') && h !== newUrl && h.startsWith('https://'); }).first().attr('href');
-        if (redir) return extractSingleVc(redir, referer, targetSeason, targetEp, label, fallbackQ, mediaInfo);
+        if (redir) return extractSingleVc(ctx, redir, referer, targetSeason, targetEp, label, fallbackQ, mediaInfo);
     }
     if (!bridgeUrl) return streams;
-    if (!bridgeUrl.startsWith('http')) bridgeUrl = origin(newUrl) + bridgeUrl;
+    if (!bridgeUrl.startsWith('http')) bridgeUrl = origin(newUrl) + (bridgeUrl.startsWith('/') ? '' : '/') + bridgeUrl;
     if (!bridgeUrl.startsWith('https://')) return streams;
 
-    const $b = await fetchHtml(bridgeUrl, { headers: { ...mobileHdrs(), 'Referer': newUrl, 'Cookie': 'xla=s4t' } });
+    const $b = await fetchHtml(bridgeUrl, { headers: { ...htmlHdrs(newUrl), 'Cookie': 'xla=s4t' } });
     if (!$b) return streams;
-    const bHeader = $b('div.card-header').text() || '', bQ = parseQ(bHeader) || quality;
+    const bHeader = $b('div.card-header').text() || '', bQ = parseQOrFallback(bHeader, quality);
     const bVar = $b.html().match(/var\s+url\s*=\s*['"]([^'"]+)['"]/);
     if (bVar && bVar[1] && bVar[1].includes('.workers.dev') && bVar[1].startsWith('https://'))
-        tasks.push(() => streams.push(makeStream('Worker', (label || 'Worker') + ' [' + bHeader + ']', synced(bVar[1]), bQ, { 'Referer': bridgeUrl }, mediaInfo, fallbackQ)));
+        tasks.push(() => pushStream(makeStream(ctx, 'Worker', (label || 'Worker') + ' [' + bHeader + ']', synced(bVar[1]), bQ, { 'Referer': bridgeUrl }, mediaInfo, fallbackQ)));
 
     $b('a.btn, a').each((_, el) => {
         const href = $b(el).attr('href') || '', text = ($b(el).text() || '').trim(), lt = text.toLowerCase();
         if (!href || href === '#' || !href.startsWith('https://') || href.toLowerCase().includes('.zip') || skipBtn(lt)) return;
-        if (lt.includes('fslv2')) tasks.push(() => streams.push(makeStream('FSLv2', (label || text) + ' [' + bHeader + ']', href, bQ, { 'Referer': bridgeUrl }, mediaInfo, fallbackQ)));
-        else if (lt.includes('fsl')) tasks.push(() => streams.push(makeStream('FSL', (label || text) + ' [' + bHeader + ']', synced(href), quality, { 'Referer': bridgeUrl }, mediaInfo, fallbackQ)));
+        if (lt.includes('fslv2')) tasks.push(() => pushStream(makeStream(ctx, 'FSLv2', (label || text) + ' [' + bHeader + ']', href, bQ, { 'Referer': bridgeUrl }, mediaInfo, fallbackQ)));
+        else if (lt.includes('fsl')) tasks.push(() => pushStream(makeStream(ctx, 'FSL', (label || text) + ' [' + bHeader + ']', synced(href), bQ, { 'Referer': bridgeUrl }, mediaInfo, fallbackQ)));
     });
 
     if (!tasks.length) {
         const fsl = $b('#fsl').attr('href');
-        if (fsl && fsl.startsWith('https://')) tasks.push(() => streams.push(makeStream('FSL', (label || 'FSL') + ' [' + headerText + ']', synced(fsl), quality, { 'Referer': bridgeUrl }, mediaInfo, fallbackQ)));
+        if (fsl && fsl.startsWith('https://')) tasks.push(() => pushStream(makeStream(ctx, 'FSL', (label || 'FSL') + ' [' + bHeader + ']', synced(fsl), bQ, { 'Referer': bridgeUrl }, mediaInfo, fallbackQ)));
     }
     tasks.forEach(fn => fn());
     return streams;
 }
 
-async function loadStreamsFromUrl(url, label, quality, referer, targetSeason, targetEp, mediaInfo) {
+async function loadStreamsFromUrl(ctx, url, label, quality, referer, targetSeason, targetEp, mediaInfo) {
     if (!url || !url.startsWith('https://')) return [];
     const lower = url.toLowerCase();
-    if (lower.includes('vcloud') || lower.includes('hubcloud')) return extractSingleVc(url, referer || url, targetSeason, targetEp, label, quality, mediaInfo);
+    if (lower.includes('vcloud') || lower.includes('hubcloud')) return extractSingleVc(ctx, url, referer || url, targetSeason, targetEp, label, quality, mediaInfo);
     if (!lower.includes('nexdrive') && !lower.includes('genxfm') && !lower.includes('fastdl')) return [];
 
-    const $ = await fetchHtml(url, { headers: { ...mobileHdrs(), 'Referer': referer || BASE_URL + '/' }, redirect: 'manual' });
+    const $ = await fetchHtml(url, { headers: htmlHdrs(referer) });
     if (!$) return [];
     const streams = [], tasks = [];
 
     $('a[href*="vcloud"], a[href*="hubcloud"]').each((_, el) => {
         let href = $(el).attr('href');
-        if (!href || !href.startsWith('https://')) return;
+        if (!href) return;
         if (href.startsWith('/')) href = origin(url) + href;
+        if (!href.startsWith('https://')) return;
         if (href.includes('/api/index.php?link=')) {
             tasks.push(async () => {
-                const $a = await fetchHtml(href, { headers: { ...mobileHdrs(), 'Referer': url }, redirect: 'manual' });
+                const $a = await fetchHtml(href, { headers: htmlHdrs(url) });
                 if (!$a) return [];
                 const rv = $a('a.btn-success, a.btn').attr('href');
-                return (rv && rv.startsWith('https://')) ? extractSingleVc(rv.startsWith('/') ? origin(href) + rv : rv, href, targetSeason, targetEp, label, quality, mediaInfo) : [];
+                return (rv && (rv.startsWith('https://') || rv.startsWith('/')))
+                    ? extractSingleVc(ctx, rv.startsWith('/') ? origin(href) + rv : rv, href, targetSeason, targetEp, label, quality, mediaInfo)
+                    : [];
             });
-        } else tasks.push(() => extractSingleVc(href, url, targetSeason, targetEp, label, quality, mediaInfo));
+        } else tasks.push(() => extractSingleVc(ctx, href, url, targetSeason, targetEp, label, quality, mediaInfo));
     });
 
     if (targetEp != null) {
         const pi = targetEp - 1;
-        if (pi >= 0 && pi < tasks.length) { try { const r = await tasks[pi](); if (r && r.length) { r.forEach(s => s && s.url && streams.push(s)); return streams; } } catch (e) { } }
+        if (pi >= 0 && pi < tasks.length) {
+            try {
+                const valid = (await tasks[pi]()).filter(s => s && s.url);
+                if (valid.length) { streams.push(...valid); return streams; }
+            } catch (e) { }
+        }
         for (let i = 0; i < tasks.length; i += 5) {
-            if (i === Math.floor(pi / 5) * 5) continue;
+            if (pi >= 0 && i === Math.floor(pi / 5) * 5) continue;
             const res = await Promise.all(tasks.slice(i, i + 5).map(fn => fn().catch(() => [])));
             let found = false;
-            res.forEach(r => { if (r && r.length) { r.forEach(s => s && s.url && streams.push(s)); found = true; } });
+            res.forEach(r => {
+                const valid = Array.isArray(r) ? r.filter(s => s && s.url) : [];
+                if (valid.length) { streams.push(...valid); found = true; }
+            });
             if (found) break;
         }
     } else {
@@ -334,21 +393,25 @@ async function loadStreamsFromUrl(url, label, quality, referer, targetSeason, ta
     return streams;
 }
 
-async function extractFromPost(post, label, isTv, targetSeason, targetEp, mediaYear) {
+async function extractFromPost(ctx, post, label, isTv, targetSeason, targetEp, mediaYear) {
     try {
         let html = post.html, seasonLabel = '';
         if (isTv && targetSeason != null) { html = extractSeasonFromContent(html, targetSeason) || html; seasonLabel = ' S' + targetSeason + (targetEp ? 'E' + targetEp : ''); }
         const mediaInfo = (seasonLabel.trim() || mediaYear || '').trim();
         const links = extractNexdriveLinks(html).slice(0, 15);
         if (!links.length) return [];
-        const results = await Promise.all(links.map(l => loadStreamsFromUrl(l.href, l.label || (seasonLabel + '[' + l.quality + ']'), l.quality, BASE_URL + '/', targetSeason, targetEp, mediaInfo).catch(() => [])));
+        const results = await Promise.all(links.map(l => loadStreamsFromUrl(ctx, l.href, l.label || (seasonLabel + '[' + l.quality + ']'), l.quality, BASE_URL + '/', targetSeason, targetEp, mediaInfo).catch(() => [])));
         return results.flat();
-    } catch (e) { return []; }
+    } catch (e) {
+        console.error(`[${PROVIDER}] extractFromPost failed:`, e.message || e);
+        return [];
+    }
 }
 
 async function getStreams(tmdbId, mediaType, season, episode) {
     try {
         if (mediaType === 'tv' && (season == null || episode == null)) return [];
+        const ctx = { count1080p: 0 };
         const isTv = mediaType === 'tv';
         const media = await getTMDBInfo(tmdbId, mediaType);
         const { title: mediaTitle, year: mediaYear, imdbId, altTitles = [] } = media;
@@ -356,9 +419,9 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         let results = [];
         if (imdbId && imdbId.startsWith('tt')) results = await searchByTitle(imdbId, null);
         if (!results.length || !results.some(r => r.imdbId === imdbId)) {
-            let q = mediaTitle + (isTv && season != null ? ' season ' + Number(season) : mediaYear ? ' ' + mediaYear : '');
-            results = await searchByTitle(q, mediaYear);
-            if (!results.length && isTv && season != null) results = await searchByTitle(mediaTitle, mediaYear);
+            const q = mediaTitle + (isTv && season != null ? ' season ' + Number(season) : '');
+            results = await searchByTitle(q, isTv ? null : mediaYear);
+            if (!results.length && isTv && season != null) results = await searchByTitle(mediaTitle, null);
         }
         if (!results.length) return [];
 
@@ -378,10 +441,10 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         const post = await fetchPostContent(best.postId, best.permalink);
         if (!post) return [];
 
-        const streams = await extractFromPost(post, post.title || best.title, isTv, season != null ? Number(season) : null, episode != null ? Number(episode) : null, mediaYear);
-        const seen = new Set();
-        return streams.filter(s => s && s.url && !seen.has(s.url) && seen.add(s.url)).filter(isHubVc);
+        const streams = await extractFromPost(ctx, post, post.title || best.title, isTv, season != null ? Number(season) : null, episode != null ? Number(episode) : null, mediaYear);
+        return dedupe(streams).filter(isHubVc);
     } catch (e) {
+        console.error(`[${PROVIDER}] getStreams failed:`, e.message || e);
         return [];
     }
 }
