@@ -177,7 +177,7 @@
         "movie",
         "tv"
       ],
-      "filename": "https://cdn.eclipsia.dpdns.org/providers/jhaeros.js",
+      "filename": "providers/movielinkbd.js",
       "enabled": true,
       "formats": [
         "mkv",
