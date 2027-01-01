@@ -1,44 +1,45 @@
 function getStreams(tmdbId, mediaType, season, episode) {
     var BASE_URL = "https://play4u.org";
-    var TMDB_URL = "https://api.themoviedb.org/3";
+    var TMDB_API = "https://api.themoviedb.org/3";
     var TMDB_KEY = (typeof TMDB_API_KEY !== "undefined" && TMDB_API_KEY) || "307b7b8ef035c6aa336900aef4e203bd";
-    var USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36";
+    var USER_AGENT = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36";
     var IS_TV = typeof setTimeout === "undefined" && typeof TextEncoder === "undefined" && typeof crypto === "undefined";
+    var IS_SMART = String(fetch).indexOf("__nuvioNativeFetch") !== -1;
+    var BLOCKING = IS_TV && !IS_SMART;
+    var K_SEAL = "f7329be5140bfa12d1865b74cb5b39a310bf83344e86a977dce89065d549f926";
+    var SHA256_K = new Int32Array([
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ]);
+    var SHA_H0 = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
 
     mediaType = String(mediaType || "").toLowerCase().trim();
     if (mediaType === "series" || mediaType === "show" || mediaType === "other") mediaType = "tv";
 
-    function sortTag(rank) {
-        var bits = Math.max(0, 3 - rank).toString(2);
-        while (bits.length < 20) bits = "0" + bits;
-        return bits.replace(/./g, function (b) { return b === "1" ? "\uFEFF" : "\u200B"; });
-    }
+    function runAll(list, fn) {
+        var results = new Array(list.length);
+        var next = 0;
+        var workers = [];
+        var width = BLOCKING ? 1 : IS_SMART ? 4 : list.length;
 
-    function pad(value) {
-        var text = String(value);
-        while (text.length < 2) {
-            text = "0" + text;
+        function worker() {
+            var i = next;
+            if (i >= list.length) return Promise.resolve();
+            next += 1;
+            return Promise.resolve()
+                .then(function () { return fn(list[i]); })
+                .then(function (r) { results[i] = r; }, function () { results[i] = null; })
+                .then(worker);
         }
-        return text;
-    }
 
-    function fetchText(url, headers) {
-        return Promise.resolve()
-            .then(function () {
-                return fetch(url, { headers: headers });
-            })
-            .then(function (response) {
-                return response.ok ? response.text() : null;
-            })
-            .then(null, function () {
-                return null;
-            });
-    }
-
-    function fetchJson(url, headers) {
-        return fetchText(url, headers).then(function (text) {
-            return JSON.parse(text);
-        }).then(null, function () { return null; });
+        while (workers.length < width && workers.length < list.length) workers.push(worker());
+        return Promise.all(workers).then(function () { return results; });
     }
 
     function buildQuery() {
@@ -50,9 +51,42 @@ function getStreams(tmdbId, mediaType, season, episode) {
         return { id: id, isSeries: isSeries };
     }
 
+    function parseJson(text) {
+        try {
+            return JSON.parse(text);
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function fetchText(url, headers) {
+        return Promise.resolve()
+            .then(function () {
+                return fetch(url, { headers: headers });
+            })
+            .then(function (response) {
+                return response.ok ? response.text() : "";
+            })
+            .then(null, function () {
+                return "";
+            });
+    }
+
+    function fetchJson(url, headers) {
+        return fetchText(url, headers).then(parseJson);
+    }
+
+    function pad(value) {
+        var text = String(value);
+        while (text.length < 2) {
+            text = "0" + text;
+        }
+        return text;
+    }
+
     function imdbIdOf(query) {
         if (/^tt\d+$/.test(query.id)) return Promise.resolve(query.id);
-        var url = TMDB_URL + "/" + (query.isSeries ? "tv" : "movie") + "/" + query.id +
+        var url = TMDB_API + "/" + (query.isSeries ? "tv" : "movie") + "/" + query.id +
             "/external_ids?api_key=" + encodeURIComponent(TMDB_KEY);
         return fetchJson(url, { "User-Agent": USER_AGENT }).then(function (data) {
             return (data && data.imdb_id) || null;
@@ -65,9 +99,9 @@ function getStreams(tmdbId, mediaType, season, episode) {
     }
 
     function readState(html) {
-        var marker = html.indexOf("window.__PA_PLAY__");
-        var start = marker < 0 ? -1 : html.indexOf("{", marker);
-        if (start < 0) return null;
+        var marker = /window\.__PA_PLAY__\s*=\s*\{/.exec(html);
+        if (!marker) return null;
+        var start = marker.index + marker[0].length - 1;
         var depth = 0;
         var inString = false;
         var escaped = false;
@@ -77,14 +111,14 @@ function getStreams(tmdbId, mediaType, season, episode) {
             if (inString) {
                 if (escaped) escaped = false;
                 else if (ch === "\\") escaped = true;
-                else if (ch === '"') inString = false;
-            } else if (ch === '"') {
+                else if (ch === "\"") inString = false;
+            } else if (ch === "\"") {
                 inString = true;
             } else if (ch === "{") {
                 depth++;
             } else if (ch === "}") {
                 depth--;
-                if (depth === 0) return JSON.parse(html.slice(start, i + 1));
+                if (depth === 0) return parseJson(html.slice(start, i + 1));
             }
         }
         return null;
@@ -95,7 +129,7 @@ function getStreams(tmdbId, mediaType, season, episode) {
         return found ? found[1] : null;
     }
 
-    function decode(text) {
+    function decodeBase64(text) {
         var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         var data = text.replace(/[\t\n\f\r ]/g, "");
         if (data.length % 4 === 0) data = data.replace(/={1,2}$/, "");
@@ -121,7 +155,7 @@ function getStreams(tmdbId, mediaType, season, episode) {
         if (value.substring(0, 4) !== "pa!~") return value;
         var key = overrideKey || "pa4u-stream-seal-v1";
         var base64 = value.substring(4).replace(/-/g, "+").replace(/_/g, "/");
-        var binary = decode(base64 + "===".slice(0, (4 - base64.length % 4) % 4));
+        var binary = decodeBase64(base64 + "===".slice(0, (4 - base64.length % 4) % 4));
         if (binary === null) return "";
         var out = "";
         var i;
@@ -178,7 +212,7 @@ function getStreams(tmdbId, mediaType, season, episode) {
             });
     }
 
-    function select(candidates) {
+    function rank(candidates) {
         var seen = {};
         return candidates
             .filter(function (candidate) {
@@ -192,30 +226,6 @@ function getStreams(tmdbId, mediaType, season, episode) {
                 return (b.height - a.height) || (a.order - b.order);
             });
     }
-
-    function toStream(candidate) {
-        var label = (IS_TV && mediaType === "tv" ? "" : sortTag(candidate.height >= 2160 ? 3 : candidate.height >= 1440 ? 2 : 1)) + candidate.label;
-        return {
-            name: label,
-            title: label,
-            url: candidate.url,
-            quality: candidate.height + "p",
-            headers: { "User-Agent": USER_AGENT, Referer: BASE_URL + "/", Origin: BASE_URL }
-        };
-    }
-
-    var K_SEAL = "f7329be5140bfa12d1865b74cb5b39a310bf83344e86a977dce89065d549f926";
-    var SHA_K = new Int32Array([
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
-    ]);
-    var SHA_H0 = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
 
     function shaCompress(words, state) {
         var i;
@@ -231,7 +241,7 @@ function getStreams(tmdbId, mediaType, season, episode) {
         for (i = 0; i < 64; i++) {
             var S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
             var ch = (e & f) ^ (~e & g);
-            var t1 = (h + S1 + ch + SHA_K[i] + words[i]) | 0;
+            var t1 = (h + S1 + ch + SHA256_K[i] + words[i]) | 0;
             var S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
             var maj = (a & b) ^ (a & c) ^ (b & c);
             var t2 = (S0 + maj) | 0;
@@ -278,6 +288,8 @@ function getStreams(tmdbId, mediaType, season, episode) {
         return out;
     }
 
+    // Hashes salt + n for n = 0..limit. Rounds that only read the salt are done once, and a
+    // wrong n is rejected after round 61, which already fixes the last word of the digest.
     function findNonce(salt, target, max) {
         var clean = String(target || "").toLowerCase();
         if (!/^[0-9a-f]{64}$/.test(clean)) return -1;
@@ -286,60 +298,85 @@ function getStreams(tmdbId, mediaType, season, episode) {
         for (i = 0; i < 8; i++) wanted.push(parseInt(clean.substr(i * 8, 8), 16) | 0);
         var prefix = asciiBytes(salt);
         var limit = Math.max(0, Math.min(Number(max) || 0, 10000000));
-        var maxDigits = String(limit).length;
-        var fast = prefix.length + (maxDigits > 1 ? maxDigits : 1) <= 55;
-        var block = new Uint8Array(64);
-        var words = new Int32Array(64);
-        var state = new Int32Array(8);
-        for (n = 0; n <= limit; n++) {
-            var match = true;
-            if (fast) {
-                block.fill(0);
-                for (i = 0; i < prefix.length; i++) block[i] = prefix[i];
-                var pos = prefix.length;
-                var x = n;
-                if (x === 0) {
-                    block[pos++] = 48;
-                } else {
-                    var start = pos;
-                    while (x > 0) {
-                        block[pos++] = 48 + (x % 10);
-                        x = Math.floor(x / 10);
-                    }
-                    for (var l = start, r = pos - 1; l < r; l++, r--) {
-                        var swap = block[l]; block[l] = block[r]; block[r] = swap;
-                    }
-                }
-                var bits = pos * 8;
-                block[pos] = 0x80;
-                block[62] = (bits >>> 8) & 255;
-                block[63] = bits & 255;
-                for (j = 0; j < 16; j++) {
-                    words[j] = (block[j * 4] << 24) | (block[j * 4 + 1] << 16) | (block[j * 4 + 2] << 8) | block[j * 4 + 3];
-                }
-                for (j = 0; j < 8; j++) state[j] = SHA_H0[j];
-                shaCompress(words, state);
-                for (j = 0; j < 8; j++) {
-                    if (state[j] !== wanted[j]) { match = false; break; }
-                }
-            } else {
-                var d = shaBytes(prefix.concat(asciiBytes(String(n))));
-                for (j = 0; j < 8; j++) {
-                    if (((d[j * 4] << 24) | (d[j * 4 + 1] << 16) | (d[j * 4 + 2] << 8) | d[j * 4 + 3]) !== wanted[j]) { match = false; break; }
-                }
+        var fast = prefix.length + String(limit).length <= 55;
+
+        function matches(number) {
+            var d = shaBytes(prefix.concat(asciiBytes(String(number))));
+            for (var k = 0; k < 8; k++) {
+                if (((d[k * 4] << 24) | (d[k * 4 + 1] << 16) | (d[k * 4 + 2] << 8) | d[k * 4 + 3]) !== wanted[k]) return false;
             }
-            if (match) return n;
+            return true;
+        }
+
+        if (!fast) {
+            for (n = 0; n <= limit; n++) {
+                if (matches(n)) return n;
+            }
+            return -1;
+        }
+
+        var p = prefix.length;
+        var fixed = p >> 2;
+        var block = new Uint8Array(64);
+        for (i = 0; i < p; i++) block[i] = prefix[i];
+        var words = new Int32Array(64);
+        for (j = 0; j < 16; j++) {
+            words[j] = (block[j * 4] << 24) | (block[j * 4 + 1] << 16) | (block[j * 4 + 2] << 8) | block[j * 4 + 3];
+        }
+
+        // Runs rounds from..to-1 on the eight words in v.
+        function rounds(v, from, to) {
+            var a = v[0], b = v[1], c = v[2], d = v[3], e = v[4], f = v[5], g = v[6], h = v[7];
+            var k, t1, t2;
+            for (k = from; k < to; k++) {
+                t1 = (h + (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))) +
+                    ((e & f) ^ (~e & g)) + SHA256_K[k] + words[k]) | 0;
+                t2 = ((((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) +
+                    ((a & b) ^ (a & c) ^ (b & c))) | 0;
+                h = g; g = f; f = e; e = (d + t1) | 0;
+                d = c; c = b; b = a; a = (t1 + t2) | 0;
+            }
+            v[0] = a; v[1] = b; v[2] = c; v[3] = d; v[4] = e; v[5] = f; v[6] = g; v[7] = h;
+        }
+        var mid = new Int32Array(SHA_H0);
+        rounds(mid, 0, fixed);
+        var v = new Int32Array(8);
+        var last = (wanted[7] - SHA_H0[7]) | 0;
+
+        var digits = [48];
+        for (n = 0; n <= limit; n++) {
+            var length = digits.length;
+            for (i = 0; i < length; i++) block[p + i] = digits[i];
+            block[p + length] = 0x80;
+            var end = (p + length) >> 2;
+            for (j = fixed; j <= end; j++) {
+                words[j] = (block[j * 4] << 24) | (block[j * 4 + 1] << 16) | (block[j * 4 + 2] << 8) | block[j * 4 + 3];
+            }
+            words[15] = (p + length) * 8;
+            for (i = 16; i < 61; i++) {
+                var w15 = words[i - 15];
+                var w2 = words[i - 2];
+                words[i] = (words[i - 16] + (((w15 >>> 7) | (w15 << 25)) ^ ((w15 >>> 18) | (w15 << 14)) ^ (w15 >>> 3)) +
+                    words[i - 7] + (((w2 >>> 17) | (w2 << 15)) ^ ((w2 >>> 19) | (w2 << 13)) ^ (w2 >>> 10))) | 0;
+            }
+            for (i = 0; i < 8; i++) v[i] = mid[i];
+            rounds(v, fixed, 61);
+            if (v[4] === last && matches(n)) return n;
+
+            for (i = digits.length - 1; i >= 0 && digits[i] === 57; i--) digits[i] = 48;
+            if (i < 0) digits.unshift(49);
+            else digits[i]++;
         }
         return -1;
     }
 
     function unsealK(k) {
-        if (!k || typeof k !== "object" || !k.s || !k.c || !k.b) return null;
+        if (!k || typeof k !== "object" || Number(k.v) !== 2 || !k.s || !k.c || !k.b) return null;
         var max = Number(k.m) > 0 ? Number(k.m) : 150000;
         var nonce = findNonce(k.s, k.c, max);
         if (nonce < 0) return null;
         var key = shaBytes(asciiBytes(String(k.s) + ":" + nonce + ":" + K_SEAL));
-        var raw = decode(String(k.b));
+        var raw = decodeBase64(String(k.b));
         if (!raw) return null;
         var plain = "";
         var block, offset, i, stream, end;
@@ -363,7 +400,7 @@ function getStreams(tmdbId, mediaType, season, episode) {
         var i, j;
         for (i = 0; i < patches.length; i++) {
             var entry = patches[i];
-            if (!Array.isArray(entry) || entry.length < 2) continue;
+            if (!Array.isArray(entry) || entry.length !== 2) continue;
             var path = entry[0];
             if (!Array.isArray(path) || path.length < 2 || path[0] !== "p") continue;
             var target = root;
@@ -390,24 +427,52 @@ function getStreams(tmdbId, mediaType, season, episode) {
 
     function load(query, imdbId) {
         if (!imdbId) return [];
-        return fetchText(pageUrlOf(query, imdbId), { "User-Agent": USER_AGENT, Referer: BASE_URL + "/" })
+        return fetchText(pageUrlOf(query, imdbId), {
+            "User-Agent": USER_AGENT,
+            "Accept": "text/html,application/json;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9",
+            "Referer": BASE_URL + "/"
+        })
             .then(function (html) {
                 var state = html && readState(html);
                 if (state) unlockPlay(state);
                 if (!state || !state.ok || !Array.isArray(state.streams)) return [];
-                return select(collect(state.streams, readPageXorKey(html))).map(toStream);
+                return rank(collect(state.streams, readPageXorKey(html))).map(toStream);
             });
     }
 
-    var query = buildQuery();
-    if (!query) return Promise.resolve([]);
-    return imdbIdOf(query)
-        .then(function (imdbId) {
-            return load(query, imdbId);
-        })
-        .then(null, function () {
-            return [];
-        });
+    function buildSortTag(rank) {
+        var bits = Math.max(0, 3 - rank).toString(2);
+        while (bits.length < 20) bits = "0" + bits;
+        return bits.replace(/./g, function (b) { return b === "1" ? "\uFEFF" : "\u200B"; });
+    }
+
+    function toStream(candidate) {
+        var label = (IS_SMART || (IS_TV && mediaType === "tv") ? "" : buildSortTag(candidate.height >= 2160 ? 3 : candidate.height >= 1440 ? 2 : 1)) + candidate.label;
+        return {
+            name: label,
+            title: label,
+            url: candidate.url,
+            quality: candidate.height + "p",
+            type: "hls",
+            headers: { "User-Agent": USER_AGENT, "Referer": BASE_URL + "/", "Origin": BASE_URL }
+        };
+    }
+
+    try {
+        var query = buildQuery();
+        if (!query) return Promise.resolve([]);
+
+        return imdbIdOf(query)
+            .then(function (imdbId) {
+                return load(query, imdbId);
+            })
+            .then(null, function () {
+                return [];
+            });
+    } catch (e) {
+        return Promise.resolve([]);
+    }
 }
 
 module.exports = { getStreams: getStreams };
