@@ -1,6 +1,7 @@
 function getStreams(tmdbId, mediaType, season, episode) {
     var PROVIDER = "HdHub4u";
     var BASE_URL = "https://new19.hdhub4u.cl";
+    var CNFG_URL = "https://cdn.eclipsia.dpdns.org/config.json";
     var TMDB_API = "https://api.themoviedb.org/3";
     var SRCH_URL = "https://search.pingora.fyi";
     var HBC_BASE = "https://hubcloud.mov";
@@ -193,13 +194,6 @@ function getStreams(tmdbId, mediaType, season, episode) {
             return resCounts[res] <= limit;
         });
 
-        var seen = Object.create(null);
-        streams = streams.filter(function (s) {
-            if (!s.url || seen[s.url]) return false;
-            seen[s.url] = true;
-            return true;
-        });
-
         var total = streams.length;
         return streams.map(function (s, i) {
             var tag = !(IS_TV && mediaType === "tv") ? getInvertedSortTag(total - i, total + 1) : "";
@@ -256,8 +250,7 @@ function getStreams(tmdbId, mediaType, season, episode) {
     }
 
     function passesMinSizeCheck(bytes) {
-        if (!bytes) return true;
-        return bytes >= 1024 * 1024 * 1024;
+        return true;
     }
 
     function composeStreamMeta(displayTitle, qualityStr, headerText, serverLabel, sizeStr, sizeBytes) {
@@ -535,10 +528,397 @@ function getStreams(tmdbId, mediaType, season, episode) {
                 return el.attrs.id === "download";
             });
             var raw = found.length ? hrefOf(found[0]) : "";
-            if (!raw) return "";
+            if (!raw) {
+                var varMatch = /var\s+url\s*=\s*['"]([^'"]+)['"]/i.exec(html);
+                if (varMatch) raw = varMatch[1];
+            }
+            if (!raw) {
+                var phpMatch = /href\s*=\s*['"]([^'"]*hubcloud\.php[^'"]*)['"]/i.exec(html);
+                if (phpMatch) raw = phpMatch[1].replace(/&amp;/g, "&");
+            }
+            if (!raw) return currentUrl;
             return raw.toLowerCase().indexOf("http") === 0
                 ? raw
                 : baseUrl.replace(/\/+$/, "") + "/" + raw.replace(/^\/+/, "");
+        });
+    }
+
+    function normalizePixeldrain(link) {
+        if (/pixeldrain\.[a-z0-9.-]+\/u\//i.test(link)) {
+            var pdId = link.split("?")[0].split("#")[0].replace(/\/+$/, "").split("/").pop();
+            if (pdId) return "https://pixeldrain.com/api/file/" + pdId;
+        }
+        return link;
+    }
+
+    function isWorkingDirectUrl(url) {
+        if (!url || !/^https?:\/\//i.test(url)) return false;
+        var lower = url.toLowerCase();
+        // Reject dead/unsupported hosts, ads, archives, and unresolved wrapper pages
+        if (/telegram|t\.me|whatsapp|discord|facebook|twitter|instagram|youtube|reddit|javascript:/i.test(lower)) return false;
+        if (/mega\.nz|mega\.co(?!\.nz\/cs\/g)|gofile\.io\/d\/|buzzheavier|bzzhr\.co|vikingfile|mediafire|1fichier|terabox|dropbox|streamtape|doodstream|mixdrop|filepress|gdtot/i.test(lower)) return false;
+        if (/hubcloud\.php|hubdrive\.|hblinks\.|abhilinks\.|thenaukriadda\.|driveseed\.|search-recover\.php|href\.li|bit\.ly|tinyurl/i.test(lower)) return false;
+        if (/\/(?:login|dmca|contact|about|privacy|category|tag)\b/i.test(lower)) return false;
+        if (/\.(zip|rar|7z|tar|gz)(?:$|\?)/i.test(lower)) return false;
+        if (/vcloud\.[a-z0-9.-]+\/[a-z0-9_-]+(?:$|\?)/i.test(lower) && !/\.(mkv|mp4|m3u8|mpd|webm)(?:$|\?)/i.test(lower)) return false;
+        // Allow known working CDN/direct hosts or direct video file extensions
+        if (/(r2\.cloudflarestorage\.com|\.r2\.dev|\.workers\.dev|fsl-buckets\.life|fsl-cdn|fslv2|googleusercontent\.com|pixeldrain\.[a-z]+\/api\/file\/|bt7\.api\.mega\.co\.nz\/cs\/g|\.gofile\.io\/download\/|cdn\.video-gen|pub-[a-z0-9]+\.r2\.dev)/i.test(lower)) return true;
+        if (/\.(mkv|mp4|m3u8|mpd|webm)(?:$|\?)/i.test(lower)) return true;
+        return false;
+    }
+
+    function tiB64UrlToBytes(str) {
+        var s = String(str || "").replace(/-/g, "+").replace(/_/g, "/");
+        while (s.length % 4) s += "=";
+        var bin = atob(s);
+        var out = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+    }
+
+    function tiDecryptName(attrB64, keyB64) {
+        if (!attrB64 || !keyB64) return "";
+        try {
+            var nc = null;
+            try { nc = require("crypto"); } catch (_) { nc = null; }
+            if (!nc || typeof nc.createDecipheriv !== "function") return "";
+            var rawKeyStr = String(keyB64).split(":").pop();
+            var attrBytes = tiB64UrlToBytes(attrB64);
+            var keyBytes = tiB64UrlToBytes(rawKeyStr);
+            if (!attrBytes.length || attrBytes.length % 16 !== 0 || keyBytes.length < 16) return "";
+            var aesKey = new Uint8Array(16);
+            if (keyBytes.length >= 32) {
+                for (var i = 0; i < 16; i++) aesKey[i] = keyBytes[i] ^ keyBytes[i + 16];
+            } else {
+                aesKey.set(keyBytes.slice(0, 16));
+            }
+            var decipher = nc.createDecipheriv("aes-128-cbc", aesKey, new Uint8Array(16));
+            decipher.setAutoPadding(false);
+            var p1 = decipher.update(attrBytes);
+            var p2 = decipher.final();
+            var plain = new Uint8Array(p1.length + p2.length);
+            plain.set(p1, 0);
+            plain.set(p2, p1.length);
+            var end = plain.length;
+            while (end > 0 && plain[end - 1] === 0) end--;
+            var txt = "";
+            for (var j = 0; j < end; j++) txt += String.fromCharCode(plain[j]);
+            if (typeof TextDecoder !== "undefined") {
+                try { txt = new TextDecoder("utf-8").decode(plain.subarray(0, end)); } catch (_) { }
+            }
+            if (txt.slice(0, 4) !== "MEGA") return "";
+            var obj = JSON.parse(txt.slice(4));
+            return (obj && typeof obj.n === "string") ? obj.n : "";
+        } catch (_) {
+            return "";
+        }
+    }
+
+    function extractBuzz(href, displayTitle, fallbackQuality, fallbackHeader, sizeStr, sizeBytes) {
+        return attempt(function () {
+            function extractId(u) {
+                var clean = String(u || "").split("#")[0].split("?")[0].replace(/\/+$/, "");
+                var fm = /\/f\/([a-z0-9]{6,32})(?:\/go)?$/i.exec(clean);
+                if (fm) return fm[1];
+                var seg = clean.split("/").pop() || "";
+                if (/^[a-z0-9]{6,32}$/i.test(seg)) return seg;
+                var any = /([a-z0-9]{8,24})$/i.exec(clean);
+                return any ? any[1] : seg;
+            }
+            function absUrl(raw, base) {
+                raw = String(raw || "").replace(/&amp;/g, "&").trim();
+                if (!raw) return "";
+                if (/^https?:\/\//i.test(raw)) return raw;
+                if (raw.indexOf("//") === 0) return "https:" + raw;
+                return base + (raw.charAt(0) === "/" ? "" : "/") + raw;
+            }
+            function readCookies(res) {
+                if (!res || !res.headers) return "";
+                try {
+                    var list = (typeof res.headers.getSetCookie === "function") ? res.headers.getSetCookie() : [];
+                    if (!Array.isArray(list) || !list.length) {
+                        var raw = res.headers.get && res.headers.get("set-cookie");
+                        list = raw ? [String(raw)] : [];
+                    }
+                    var pairs = [];
+                    for (var i = 0; i < list.length; i++) {
+                        var parts = String(list[i] || "").split(/,(?=\s*[^;,=\s]+=[^;,]+)/);
+                        for (var j = 0; j < parts.length; j++) {
+                            var kv = parts[j].split(";")[0].trim();
+                            if (kv && pairs.indexOf(kv) === -1) pairs.push(kv);
+                        }
+                    }
+                    return pairs.join("; ");
+                } catch (e) { return ""; }
+            }
+            function isDirectUrl(u) {
+                if (!u || !/^https?:\/\//i.test(u)) return false;
+                if (/t\.me|telegram|discord|twitter|x\.com|facebook|instagram|reddit|youtube|\/report\b|\/abuse\b|\/privacy\b|\/terms\b/i.test(u)) return false;
+                if (/^https?:\/\/(?:www\.)?fuckingfast\.[a-z.]+\/(?!dl\/)/i.test(u)) return false;
+                if (/^https?:\/\/(?:www\.)?(?:buzzheavier|bzzhr)\.[a-z.]+\/[a-z0-9]+\/?(?:$|\?|#)/i.test(u)) return false;
+                return /dl\.fuckingfast\.|\/dl\/|\/download\b|\.(mkv|mp4|avi|webm|m4v|ts)(\?|$|#)/i.test(u);
+            }
+            function findDirect(html, base) {
+                var text = String(html || "");
+                var patterns = [
+                    /window\.open\s*\(\s*["']([^"']+)["']/gi,
+                    /(?:window\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']/gi,
+                    /(https?:\/\/dl\.fuckingfast\.[a-z.]+\/dl\/[^\s"'<>)]+)/gi,
+                    /(https?:\/\/(?:[a-z0-9-]+\.)*fuckingfast\.[a-z.]+\/dl\/[^\s"'<>)]+)/gi,
+                    /["'](\/dl\/[^\s"'<>)]+)["']/gi
+                ];
+                for (var p = 0; p < patterns.length; p++) {
+                    var re = patterns[p];
+                    var m;
+                    while ((m = re.exec(text)) !== null) {
+                        var cand = absUrl(m[1], base);
+                        if (isDirectUrl(cand)) return cand;
+                    }
+                }
+                return "";
+            }
+            function readRedirect(res, base) {
+                if (!res || !res.headers || !res.headers.get) return "";
+                var raw = String(res.headers.get("hx-redirect") || res.headers.get("hx-location") || res.headers.get("location") || "").replace(/&amp;/g, "&").trim();
+                if (!raw) return "";
+                if (raw.charAt(0) === "{") {
+                    try { var p = JSON.parse(raw); raw = (p && p.path) ? String(p.path).trim() : ""; } catch (e) { raw = ""; }
+                }
+                var abs = absUrl(raw, base);
+                if (!/^https?:\/\//i.test(abs)) return "";
+                if (/t\.me|telegram|discord|twitter|x\.com|facebook|instagram|reddit|youtube/i.test(abs)) return "";
+                return abs;
+            }
+            var cleanHref = String(href || "").split("#")[0];
+            var initialId = extractId(cleanHref);
+            if (!initialId) return [];
+            var orig = originOf(cleanHref);
+            if (!orig) return [];
+            var isFf = /fuckingfast\./i.test(cleanHref);
+            var targetPage = isFf ? cleanHref : (orig + "/" + initialId);
+            var ua = HEADERS["User-Agent"];
+            function build(u, ref) {
+                var qStr = fallbackQuality || resolutionLabel(parseResolutionValue(fallbackHeader || displayTitle));
+                var meta = composeStreamMeta(displayTitle, qStr, fallbackHeader || "", "Buzz", sizeStr || "", sizeBytes || 0);
+                return [{
+                    url: u,
+                    quality: meta.quality,
+                    title: meta.title,
+                    name: meta.title,
+                    _bytes: sizeBytes || 0,
+                    _resolution: qStr,
+                    headers: { "User-Agent": ua, "Referer": ref || cleanHref }
+                }];
+            }
+            function tryCandidates(candidates, idx, pageUrl, base, cookie) {
+                if (idx >= candidates.length) return Promise.resolve([]);
+                var cand = candidates[idx];
+                var reqHdrs = {
+                    "User-Agent": ua,
+                    "HX-Request": "true",
+                    "HX-Current-URL": pageUrl,
+                    "Sec-Fetch-Dest": "empty",
+                    "Sec-Fetch-Mode": "cors",
+                    "Sec-Fetch-Site": "same-origin",
+                    "Accept": "*/*",
+                    "Referer": pageUrl
+                };
+                if (cand.method === "POST") reqHdrs.Origin = base;
+                else reqHdrs.Range = "bytes=0-0";
+                if (cookie) reqHdrs.Cookie = cookie;
+                return request(cand.url, { method: cand.method, headers: reqHdrs, redirect: "manual", skipSizeCheck: true }).then(function (res) {
+                    var direct = readRedirect(res, base);
+                    if (direct && direct !== pageUrl && direct !== cand.url) return build(direct, pageUrl);
+                    if (!res || !res.ok) return tryCandidates(candidates, idx + 1, pageUrl, base, cookie);
+                    return res.text().then(function (txt) {
+                        var hit = findDirect(txt, base);
+                        if (hit) return build(hit, pageUrl);
+                        var urls = (txt && txt.match(/https?:\/\/[^\s"'<>)]+/g)) || [];
+                        for (var i = 0; i < urls.length; i++) {
+                            if (isDirectUrl(urls[i])) return build(urls[i], pageUrl);
+                        }
+                        return tryCandidates(candidates, idx + 1, pageUrl, base, cookie);
+                    });
+                });
+            }
+            return request(targetPage, { headers: { "User-Agent": ua }, skipSizeCheck: true, redirect: "follow" }).then(function (landing) {
+                if (!landing) {
+                    if (isFf) return tryCandidates([{ url: orig + "/f/" + encodeURIComponent(initialId) + "/go", method: "POST" }], 0, cleanHref, orig, "");
+                    return [];
+                }
+                var pageUrl = String(landing.url || targetPage).split("#")[0];
+                var base = originOf(pageUrl) || orig;
+                var pageId = extractId(pageUrl) || initialId;
+                var isFfPage = isFf || /fuckingfast\./i.test(pageUrl);
+                var cookie = readCookies(landing);
+                if (!landing.ok) {
+                    if (isFfPage && pageId) return tryCandidates([{ url: base + "/f/" + encodeURIComponent(pageId) + "/go", method: "POST" }], 0, pageUrl, base, cookie);
+                    return [];
+                }
+                return landing.text().then(function (page) {
+                    var directHtml = findDirect(page, base);
+                    if (directHtml) return build(directHtml, pageUrl);
+                    var candidates = [];
+                    var seen = {};
+                    function pushCand(raw, method) {
+                        var abs = absUrl(raw, base);
+                        if (!/^https?:\/\//i.test(abs)) return;
+                        var key = method + " " + abs;
+                        if (seen[key]) return;
+                        seen[key] = true;
+                        candidates.push({ url: abs, method: method });
+                    }
+                    var rePost = /<(?:a|button|form)[^>]*\bhx-post=["']([^"']+)["']/gi, mp;
+                    while ((mp = rePost.exec(page)) !== null) pushCand(mp[1], "POST");
+                    var reGet = /<(?:a|button)[^>]*\bhx-get=["']([^"']*(?:download|\/go)[^"']*)["']/gi, mg;
+                    while ((mg = reGet.exec(page)) !== null) pushCand(mg[1], "GET");
+                    var dlHref = /href=["']([^"']*\/download[^"']*)["']/i.exec(page);
+                    if (dlHref && dlHref[1]) pushCand(dlHref[1], "GET");
+                    if (isFfPage && pageId) pushCand("/f/" + encodeURIComponent(pageId) + "/go", "POST");
+                    if (!isFfPage && pageId) pushCand("/" + encodeURIComponent(pageId) + "/download", "GET");
+                    return tryCandidates(candidates, 0, pageUrl, base, cookie);
+                });
+            });
+        });
+    }
+
+    function extractGofile(gofileUrl, displayTitle, fallbackQuality, fallbackHeader) {
+        return attempt(function () {
+            var m = String(gofileUrl || "").match(/gofile\.io\/d\/([A-Za-z0-9_-]+)/i);
+            if (!m || !m[1]) return [];
+            var contentId = m[1];
+            var s = (typeof SCRAPER_SETTINGS !== "undefined" && SCRAPER_SETTINGS && typeof SCRAPER_SETTINGS === "object") ? SCRAPER_SETTINGS : {};
+            var token = String(s.gofileToken || "").trim();
+            var wtSalt = String(s.gofileWtSalt || "").trim();
+            var lang = "en-US";
+            var ua = HEADERS["User-Agent"];
+            var tokPromise = token ? Promise.resolve(token) : request("https://api.gofile.io/accounts", {
+                method: "POST",
+                headers: { "User-Agent": ua, "Accept": "application/json", "Origin": "https://gofile.io", "Referer": "https://gofile.io/" },
+                skipSizeCheck: true
+            }).then(function (r) {
+                return (r && r.ok) ? r.json().then(function (j) { return (j && j.status === "ok" && j.data && j.data.token) ? String(j.data.token) : ""; }) : "";
+            });
+            return tokPromise.then(function (tok) {
+                if (!tok) return [];
+                var wt = "";
+                if (wtSalt) {
+                    try {
+                        var nc = null;
+                        try { nc = require("crypto"); } catch (_) { nc = null; }
+                        if (nc && typeof nc.createHash === "function") {
+                            var win = Math.floor(Date.now() / 1000 / 14400);
+                            wt = nc.createHash("sha256").update(ua + "::" + lang + "::" + tok + "::" + win + "::" + wtSalt).digest("hex");
+                        }
+                    } catch (_) { }
+                }
+                var apiHeaders = { "User-Agent": ua, "Accept": "application/json", "Origin": "https://gofile.io", "Referer": "https://gofile.io/d/" + contentId, "Authorization": "Bearer " + tok, "X-BL": lang };
+                if (wt) apiHeaders["X-Website-Token"] = wt;
+                return request("https://api.gofile.io/contents/" + encodeURIComponent(contentId) + (wt ? "?wt=" + encodeURIComponent(wt) : ""), {
+                    method: "GET",
+                    headers: apiHeaders,
+                    skipSizeCheck: true
+                }).then(function (cRes) {
+                    if (!cRes || !cRes.ok) return [];
+                    return cRes.json().then(function (cJson) {
+                        if (!cJson || cJson.status !== "ok" || !cJson.data) return [];
+                        var children = cJson.data.children || {};
+                        var items = Array.isArray(children) ? children : Object.keys(children).map(function (k) { return children[k]; });
+                        var out = [];
+                        for (var i = 0; i < items.length; i++) {
+                            var ch = items[i];
+                            if (!ch || ch.type !== "file" || !ch.link) continue;
+                            var fname = String(ch.name || "");
+                            if (fname && /\.(zip|rar|7z|tar|gz|srt|ass|vtt|sub|nfo|txt|jpe?g|png)$/i.test(fname)) continue;
+                            var sizeBytes = Number(ch.size) || 0;
+                            var sizeStr = formatFileSize(sizeBytes);
+                            var qStr = fallbackQuality || resolutionLabel(parseResolutionValue(fname || fallbackHeader || displayTitle));
+                            var meta = composeStreamMeta(displayTitle, qStr, fname || fallbackHeader || "", "Gofile", sizeStr, sizeBytes);
+                            out.push({
+                                url: String(ch.link),
+                                quality: meta.quality,
+                                title: meta.title,
+                                name: meta.title,
+                                _bytes: sizeBytes,
+                                _resolution: qStr,
+                                headers: { "Referer": "https://gofile.io/", "User-Agent": ua, "Cookie": "accountToken=" + tok }
+                            });
+                        }
+                        return out;
+                    });
+                });
+            });
+        });
+    }
+
+    function extractTransferIt(shareUrl, displayTitle, fallbackQuality, fallbackHeader) {
+        return attempt(function () {
+            var m = String(shareUrl || "").match(/transfer\.it\/t\/([A-Za-z0-9_-]+)/i);
+            if (!m || !m[1]) return [];
+            var xh = m[1];
+            var apiHeaders = {
+                "Content-Type": "application/json",
+                "Origin": "https://transfer.it",
+                "Referer": "https://transfer.it/t/" + xh
+            };
+            var reqId = Math.floor(Math.random() * 1e9);
+            return request("https://bt7.api.mega.co.nz/cs?id=" + reqId, {
+                method: "POST",
+                headers: apiHeaders,
+                body: JSON.stringify([{ a: "xi", xh: xh }]),
+                skipSizeCheck: true
+            }).then(function (xiRes) {
+                if (xiRes && xiRes.ok) {
+                    return xiRes.json().then(function (xiJson) {
+                        var xi = Array.isArray(xiJson) ? xiJson[0] : xiJson;
+                        if (typeof xi === "number" && xi < 0) return false;
+                        if (xi && (xi.pw === 1 || xi.pw === true)) return false;
+                        return true;
+                    }, function () { return true; });
+                }
+                return true;
+            }, function () { return true; }).then(function (ok) {
+                if (!ok) return [];
+                return request("https://bt7.api.mega.co.nz/cs?id=" + (reqId + 1) + "&x=" + encodeURIComponent(xh), {
+                    method: "POST",
+                    headers: apiHeaders,
+                    body: JSON.stringify([{ a: "f", c: 1, r: 1 }]),
+                    skipSizeCheck: true
+                });
+            }).then(function (fRes) {
+                if (!fRes || Array.isArray(fRes) || !fRes.ok) return [];
+                return fRes.json().then(function (fJson) {
+                    var root = Array.isArray(fJson) ? fJson[0] : fJson;
+                    var nodes = (root && Array.isArray(root.f)) ? root.f : [];
+                    var out = [];
+                    for (var i = 0; i < nodes.length; i++) {
+                        var n = nodes[i];
+                        if (!n || n.t !== 0 || !n.h) continue;
+                        var sizeBytes = Number(n.s) || 0;
+                        var sizeStr = formatFileSize(sizeBytes);
+                        var fname = tiDecryptName(n.a, n.k);
+                        if (fname && /\.(zip|rar|7z|tar|gz|srt|ass|vtt|sub|nfo|txt|jpe?g|png)$/i.test(fname)) continue;
+                        var directUrl = "https://bt7.api.mega.co.nz/cs/g?x=" + encodeURIComponent(xh) + "&n=" + encodeURIComponent(n.h);
+                        if (fname) directUrl += "&fn=" + encodeURIComponent(fname);
+                        var qStr = fallbackQuality || resolutionLabel(parseResolutionValue(fname || fallbackHeader || displayTitle));
+                        var meta = composeStreamMeta(displayTitle, qStr, fname || fallbackHeader || "", "Transfer.it", sizeStr, sizeBytes);
+                        out.push({
+                            url: directUrl,
+                            quality: meta.quality,
+                            title: meta.title,
+                            name: meta.title,
+                            _bytes: sizeBytes,
+                            _resolution: qStr,
+                            headers: {
+                                "Referer": "https://transfer.it/t/" + xh,
+                                "Origin": "https://transfer.it",
+                                "User-Agent": HEADERS["User-Agent"]
+                            }
+                        });
+                    }
+                    return out;
+                });
+            });
         });
     }
 
@@ -556,21 +936,22 @@ function getStreams(tmdbId, mediaType, season, episode) {
         var sizeStr = formatFileSize(sizeBytes);
 
         var buttons = select(doc, function (el) {
-            return el.tag === "a" && hasClass(el, "btn");
+            return el.tag === "a" && (hasClass(el, "btn") || /https?:\/\//i.test(hrefOf(el)));
         });
         var out = [];
         for (var i = 0; i < buttons.length; i++) {
-            var link = hrefOf(buttons[i]);
+            var rawLink = hrefOf(buttons[i]);
             var label = textOf(buttons[i]).toLowerCase();
-            if (!link) continue;
-            if (
-                label.indexOf("fsl server") < 0 &&
-                label.indexOf("fslv2") < 0 &&
-                label.indexOf("s3 server") < 0 &&
-                label.indexOf("mega server") < 0 &&
-                label.indexOf("download file") < 0
-            ) continue;
-            var meta = composeStreamMeta(displayTitle, qualityStr, headerTxt, "FSL", sizeStr, sizeBytes);
+            if (!rawLink || !/^https?:\/\//i.test(rawLink)) continue;
+            var link = normalizePixeldrain(rawLink);
+            if (!isWorkingDirectUrl(link)) continue;
+            var srvLabel = /pixeldrain/i.test(link) || label.indexOf("pixeldrain") >= 0 ? "PixelDrain"
+                : label.indexOf("fslv2") >= 0 || /fslv2/i.test(link) ? "FSLv2"
+                : label.indexOf("fsl") >= 0 || /fsl/i.test(link) ? "FSL"
+                : /r2\.|workers\.dev/i.test(link) ? "HubCloud R2"
+                : /googleusercontent/i.test(link) ? "G-Direct"
+                : "HubCloud";
+            var meta = composeStreamMeta(displayTitle, qualityStr, headerTxt, srvLabel, sizeStr, sizeBytes);
             out.push({
                 url: link,
                 quality: meta.quality,
@@ -596,7 +977,37 @@ function getStreams(tmdbId, mediaType, season, episode) {
                 if (!href || !href.trim()) return [];
                 return getText(href, HEADERS).then(function (pageHtml) {
                     if (pageHtml === null) return [];
-                    return hubCloudStreams(parseHtml(pageHtml), href, displayTitle);
+                    var doc = parseHtml(pageHtml);
+                    var baseStreams = hubCloudStreams(doc, href, displayTitle);
+                    var headerEls = select(doc, function (el) { return el.tag === "div" && hasClass(el, "card-header"); });
+                    var sizeEls = select(doc, function (el) { return el.tag === "i" && el.attrs.id === "size"; });
+                    var headerTxt = headerEls.length ? textOf(headerEls[0]) : "";
+                    var qualityStr = resolutionLabel(parseResolutionValue(headerTxt));
+                    var szBytes = parseSizeToBytes(sizeEls.length ? textOf(sizeEls[0]) : "");
+                    var szStr = formatFileSize(szBytes);
+                    var tiUrls = [];
+                    var gfUrls = [];
+                    var bzUrls = [];
+                    var btns = select(doc, isTag("a"));
+                    for (var i = 0; i < btns.length; i++) {
+                        var h = hrefOf(btns[i]);
+                        var t = textOf(btns[i]).toLowerCase();
+                        if (!h) continue;
+                        if (/transfer\.it\/t\/[A-Za-z0-9_-]+/i.test(h)) tiUrls.push(h);
+                        else if (/gofile\.io\/d\/[A-Za-z0-9_-]+/i.test(h)) gfUrls.push(h);
+                        else if (/buzzheavier|bzzhr\.co|fuckingfast\./i.test(h) || /\bbuzz\b/i.test(t)) bzUrls.push(h);
+                    }
+                    if (!tiUrls.length && !gfUrls.length && !bzUrls.length) return baseStreams;
+                    var extraJobs = tiUrls.map(function (u) {
+                        return extractTransferIt(u, displayTitle, qualityStr, headerTxt);
+                    }).concat(gfUrls.map(function (u) {
+                        return extractGofile(u, displayTitle, qualityStr, headerTxt);
+                    })).concat(bzUrls.map(function (u) {
+                        return extractBuzz(u, displayTitle, qualityStr, headerTxt, szStr, szBytes);
+                    }));
+                    return Promise.all(extraJobs).then(function (extra) {
+                        return baseStreams.concat(flatten(extra));
+                    });
                 });
             });
         });
@@ -606,13 +1017,26 @@ function getStreams(tmdbId, mediaType, season, episode) {
         return attempt(function () {
             return getText(url, HEADERS).then(function (html) {
                 if (html === null) return [];
-                var buttons = select(parseHtml(html), function (el) {
-                    return hasClass(el, "btn") && hasClass(el, "btn-primary") && hasClass(el, "btn-user") &&
-                        hasClass(el, "btn-success1") && hasClass(el, "m-1");
+                var anchors = select(parseHtml(html), function (el) {
+                    return el.tag === "a" && /hubcloud|pixeldrain|transfer\.it\/t\/|r2\.dev|r2\.cloudflarestorage|workers\.dev/i.test(hrefOf(el));
                 });
-                var href = buttons.length ? buttons[0].attrs.href : "";
-                if (!href || href.toLowerCase().indexOf("hubcloud") < 0) return [];
-                return extractHubCloud(href, displayTitle);
+                if (!anchors.length) return [];
+                return runAll(anchors, function (el) {
+                    var href = hrefOf(el);
+                    if (!href) return [];
+                    if (/gofile\.io\/d\/[A-Za-z0-9_-]+/i.test(href)) return extractGofile(href, displayTitle, "", "");
+                    if (/transfer\.it\/t\/[A-Za-z0-9_-]+/i.test(href)) return extractTransferIt(href, displayTitle, "", "");
+                    if (/hubcloud/i.test(href)) return extractHubCloud(href, displayTitle);
+                    return [{
+                        url: href,
+                        quality: displayTitle,
+                        title: PROVIDER + " • Direct",
+                        name: PROVIDER + " • Direct",
+                        _bytes: 0,
+                        _resolution: "1080p",
+                        headers: { "Referer": url, "User-Agent": HEADERS["User-Agent"] }
+                    }];
+                }).then(flatten);
             });
         });
     }
@@ -621,18 +1045,32 @@ function getStreams(tmdbId, mediaType, season, episode) {
         return attempt(function () {
             return getText(url, HEADERS).then(function (html) {
                 if (html === null) return [];
-                var anchors = anchorsUnder(parseHtml(html), function (p) {
-                    if (p.tag === "h3" || p.tag === "h5") return true;
-                    return p.tag === "p" && inside(p, function (d) {
-                        return d.tag === "div" && hasClass(d, "entry-content");
-                    });
+                var doc = parseHtml(html);
+                var anchors = anchorsUnder(doc, function (d) {
+                    return d.tag === "div" && hasClass(d, "entry-content");
                 });
+                if (!anchors.length) anchors = select(doc, isTag("a"));
                 return runAll(anchors, function (el) {
                     var href = hrefOf(el);
-                    if (!href) return [];
+                    if (!href || !/^https?:\/\//i.test(href)) return [];
                     var lower = href.toLowerCase();
+                    if (lower.indexOf("transfer.it/t/") >= 0) return extractTransferIt(href, displayTitle, "", "");
                     if (lower.indexOf("hubdrive") >= 0) return extractHubDrive(href, displayTitle);
                     if (lower.indexOf("hubcloud") >= 0) return extractHubCloud(href, displayTitle);
+                    if (lower.indexOf("pixeldrain.") >= 0 && lower.indexOf("/u/") >= 0) {
+                        var pdId = href.split("?")[0].split("#")[0].replace(/\/+$/, "").split("/").pop();
+                        if (pdId) {
+                            return [{
+                                url: "https://pixeldrain.com/api/file/" + pdId,
+                                quality: displayTitle,
+                                title: PROVIDER + " • PixelDrain",
+                                name: PROVIDER + " • PixelDrain",
+                                _bytes: 0,
+                                _resolution: "1080p",
+                                headers: { "Referer": url, "User-Agent": HEADERS["User-Agent"] }
+                            }];
+                        }
+                    }
                     return [];
                 }).then(flatten);
             });
@@ -642,6 +1080,8 @@ function getStreams(tmdbId, mediaType, season, episode) {
     function dispatchExtractor(url, displayTitle) {
         if (!url || url.indexOf("http") !== 0) return Promise.resolve([]);
         var host = (originOf(url) || "").toLowerCase();
+        if (url.toLowerCase().indexOf("gofile.io/d/") >= 0) return extractGofile(url, displayTitle, "", "");
+        if (url.toLowerCase().indexOf("transfer.it/t/") >= 0) return extractTransferIt(url, displayTitle, "", "");
         if (host.indexOf("hubdrive") >= 0) return extractHubDrive(url, displayTitle);
         if (host.indexOf("hubcloud") >= 0) return extractHubCloud(url, displayTitle);
         if (host.indexOf("hblinks") >= 0) return extractHbLinks(url, displayTitle);
@@ -733,7 +1173,7 @@ function getStreams(tmdbId, mediaType, season, episode) {
         return best && bestScore >= 0.6 ? best : null;
     }
 
-    function searchPost(title, year) {
+    function searchPosts(title, year) {
         var url = SRCH_URL + "/collections/post/documents/search"
             + "?q=" + encodeURIComponent(title)
             + "&query_by=post_title,category&query_by_weights=4,2"
@@ -747,27 +1187,42 @@ function getStreams(tmdbId, mediaType, season, episode) {
             return res ? res.json() : null;
         }).then(function (searchJson) {
             var hits = (searchJson && searchJson.hits) ? searchJson.hits : [];
-            if (!hits.length) return null;
+            if (!hits.length) return [];
             var results = hits.map(function (h) {
                 return { title: h.document.post_title, url: h.document.permalink };
             });
-            return selectBestMatch(title, year, results, mediaType, season) || results[0];
+            var matched = [];
+            for (var i = 0; i < results.length; i++) {
+                var c = results[i];
+                var ym = /\b(19|20)\d{2}\b/.exec(c.title);
+                var cYear = ym ? Number(ym[0]) : null;
+                var score = computeTitleScore(title, c.title, year, cYear);
+                if (mediaType === "tv" && season) {
+                    var sm = c.title.match(/(?:season\s*|s)0?(\d+)/i);
+                    if (sm && Number(sm[1]) === Number(season)) score += 0.5;
+                    else if (sm) score -= 0.75;
+                }
+                if (score >= 0.6) matched.push(c);
+            }
+            if (matched.length) return matched;
+            var best = selectBestMatch(title, year, results, mediaType, season);
+            return best ? [best] : [results[0]];
         }).then(null, function () {
-            return null;
+            return [];
         });
     }
 
-    function findMatch(title, year, imdbId) {
+    function findMatches(title, year, imdbId) {
         var jobs = [
             function () {
-                return imdbId && mediaType === "movie" ? fetchPostByImdbId(imdbId) : Promise.resolve(null);
+                return imdbId && mediaType === "movie" ? fetchPostByImdbId(imdbId).then(function (p) { return p ? [p] : []; }) : Promise.resolve([]);
             },
             function () {
-                return searchPost(title, year);
+                return searchPosts(title, year);
             }
         ];
         return runAll(jobs, function (job) { return job(); }).then(function (found) {
-            return found[0] || found[1];
+            return flatten(found).filter(Boolean);
         });
     }
 
@@ -811,25 +1266,30 @@ function getStreams(tmdbId, mediaType, season, episode) {
 
     function movieLinks(doc) {
         var links = [];
+        var seenNodes = [];
         var labelled = anchorsUnder(doc, function (p) {
-            return p.tag === "h3" || p.tag === "h4";
+            return p.tag === "h2" || p.tag === "h3" || p.tag === "h4" || p.tag === "h5";
         });
-        var wanted = IS_TV ? /1080|2160|4K/i : /480|720|1080|2160|4K/i;
+        var wanted = /480|720|1080|1440|2160|4K|download|hubcloud|hubdrive|hblinks|transfer\.it|gofile\.io|watch|server/i;
         for (var i = 0; i < labelled.length; i++) {
-            if (textMatches(labelled[i], wanted) && hrefOf(labelled[i])) links.push(hrefOf(labelled[i]));
+            var href = hrefOf(labelled[i]);
+            if (href && (textMatches(labelled[i], wanted) || /hubcloud|hubdrive|hblinks|transfer\.it\/t\/|gofile\.io\/d\/|\?id=/i.test(href))) {
+                links.push(href);
+                seenNodes.push(labelled[i]);
+            }
         }
-        var streamAnchors = anchorsUnder(doc, function (p) {
-            return p.tag === "div" && p.parent && hasClass(p.parent, "page-body");
-        });
+        var streamAnchors = select(doc, isTag("a"));
         for (var j = 0; j < streamAnchors.length; j++) {
-            if (/https?:\/\/.*?(hdstream4u|hubstream)\./i.test(hrefOf(streamAnchors[j]))) links.push(hrefOf(streamAnchors[j]));
+            if (seenNodes.indexOf(streamAnchors[j]) >= 0) continue;
+            var sHref = hrefOf(streamAnchors[j]);
+            if (/https?:\/\/.*?(hdstream4u|hubstream|hubcloud|hubdrive|hblinks|transfer\.it\/t\/|gofile\.io\/d\/)/i.test(sHref)) links.push(sHref);
         }
         return links;
     }
 
     function collectLinks(pageHtml) {
         var doc = parseHtml(pageHtml);
-        return unique((mediaType === "tv" ? episodeLinks(doc) : movieLinks(doc)).filter(Boolean));
+        return (mediaType === "tv" ? episodeLinks(doc) : movieLinks(doc)).filter(Boolean);
     }
 
     function pageUrlOf(match) {
@@ -889,9 +1349,24 @@ function getStreams(tmdbId, mediaType, season, episode) {
         var releaseDate = mediaType === "tv" ? mediaInfo.first_air_date : mediaInfo.release_date;
         var year = releaseDate ? Number(String(releaseDate).slice(0, 4)) : null;
 
-        return findMatch(title, year, imdbId).then(function (match) {
-            if (!match) return [];
-            return streamsFromMatch(match, title);
+        return findMatches(title, year, imdbId).then(function (matches) {
+            if (!matches.length) return [];
+            return runAll(matches, function (match) {
+                return getText(pageUrlOf(match), HEADERS).then(function (pageHtml) {
+                    if (pageHtml === null) return [];
+                    var links = collectLinks(pageHtml);
+                    if (!links.length) return [];
+                    var displayTitle = mediaType === "tv" ? "S" + season + "E" + episode : title;
+                    return runAll(links, function (link) {
+                        return resolveAndDispatch(link, displayTitle);
+                    }).then(flatten);
+                });
+            }).then(function (perMatch) {
+                var streams = flatten(perMatch).filter(function (s) {
+                    return s && s.url;
+                });
+                return applySettings(streams, resolveSettings());
+            });
         });
     }).then(null, function () {
         return [];
