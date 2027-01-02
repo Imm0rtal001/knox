@@ -1,7 +1,6 @@
 function getStreams(tmdbId, mediaType, season, episode) {
     var PROVIDER = "HdHub4u";
-    var BASE_URL = "https://new17.hdhub4u.cl";
-    var CNFG_URL = "https://cdn.eclipsia.dpdns.org/config.json";
+    var BASE_URL = "https://new19.hdhub4u.cl";
     var TMDB_API = "https://api.themoviedb.org/3";
     var SEARCH_BASE = "https://search.pingora.fyi";
     var HUBCLOUD_BASE = "https://hubcloud.ist";
