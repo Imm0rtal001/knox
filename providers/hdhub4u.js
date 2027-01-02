@@ -3,7 +3,7 @@ function getStreams(tmdbId, mediaType, season, episode) {
     var BASE_URL = "https://new19.hdhub4u.cl";
     var TMDB_API = "https://api.themoviedb.org/3";
     var SEARCH_BASE = "https://search.pingora.fyi";
-    var HUBCLOUD_BASE = "https://hubcloud.ist";
+    var HUBCLOUD_BASE = "https://hubcloud.mov";
     var TMDB_KEY = (typeof TMDB_API_KEY !== "undefined" && TMDB_API_KEY) || "307b7b8ef035c6aa336900aef4e203bd";
     var USER_AGENT = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36";
     var IS_TV = typeof setTimeout === "undefined" && typeof TextEncoder === "undefined" && typeof crypto === "undefined";
